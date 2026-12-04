@@ -28,7 +28,7 @@ import time
 import traceback
 import zipfile
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1001,7 +1001,12 @@ def resolve_cutoff(text: str | None = None) -> date:
     raw = (text or os.environ.get("SYNC_CUTOFF_DATE", "") or "").strip()
     if raw:
         return datetime.strptime(raw[:10], "%Y-%m-%d").date()
-    return date.today() - timedelta(days=1)
+    # 必须按北京时间判「今天」：Actions 运行机是 UTC，若用 date.today()，
+    # 北京时间 00:00–08:00 之间手动触发会把截止日算成前前一天（比应得少一天），
+    # 表现为「点了更新但数据日期没变」。cron(02:00 UTC)=北京 10:00 不受影响，
+    # 但页面按钮随时可能被点，故固定 UTC+8。
+    biz_today = datetime.now(timezone(timedelta(hours=8))).date()
+    return biz_today - timedelta(days=1)
 
 
 def row_date(r: dict) -> date | None:

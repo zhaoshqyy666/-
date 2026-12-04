@@ -5134,6 +5134,14 @@ onDomReady(function(){
       toastCloud('未配置仓库信息，无法触发更新。', 8000, true);
       return;
     }
+    if(!TOK){
+      /* 未配置触发令牌（页面公开，不落库高权限 token）：直接打开 GitHub 更新页，
+         到页面后点一次 Run workflow 即完成抓取；更快的方式是让管理员配好 DASH_TRIGGER_TOKEN。 */
+      window.open('https://github.com/' + REPO + '/actions/workflows/update.yml', '_blank', 'noopener');
+      toastCloud('已打开 GitHub 更新页：点右上角 <b>Run workflow</b> 即开始抓取。'
+        + '<br>每天 10:00 会自动更新，无需手动操作。', 14000);
+      return;
+    }
     if(polling){ toastCloud('正在更新中，请稍候…', 5000); return; }
 
     var last = parseInt(localStorage.getItem(LS_KEY) || '0', 10);
