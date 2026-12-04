@@ -82,25 +82,8 @@ jobs:
           fi
           python scripts/build_dashboard.py
 
-      - name: 发布到 gh-pages 分支
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          BuildVer=$(cat site/version.txt)
-          # 先把 site/ 存到仓库外，避免 clean 时误删
-          cp -r site /tmp/site-build
-          git fetch origin gh-pages 2>/dev/null || true
-          git checkout --orphan gh-pages-new
-          git rm -rf --cached . >/dev/null 2>&1 || true
-          find . -maxdepth 1 ! -name '.' ! -name '.git' -exec rm -rf {} + 2>/dev/null || true
-          cp -r /tmp/site-build/. .
-          git add -A
-          git commit -m "发布看板 $BuildVer" || echo "无变化，跳过提交"
-          git push -f origin gh-pages-new:gh-pages
-          echo "已发布版本 $BuildVer 到 gh-pages"
-
       # 【关键】OAuth refresh token 每次使用后会轮换，若不回写，下次运行即失效。
-      # 用法：把 dwn 最新认证包加密后覆盖 Secret DWS_AUTH_B64。
+      # 必须放在「发布到 gh-pages」之前：发布步骤会清空工作目录（含 node_modules）。
       - name: 回写刷新后的钉钉认证包
         if: always()
         env:
@@ -114,14 +97,8 @@ jobs:
           AUTH_B64=$(printf '%s' "$EXPORT_OUT" | tr -d '\n\r ')
           echo "导出字节数=${#AUTH_B64}"
           if [ -z "$AUTH_B64" ]; then
-            echo "--- export stderr ---"
-            cat /tmp/export_err.txt || true
-            echo "--- auth status ---"
-            node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json || true
-            echo "--- config dirs ---"
-            ls -la ~/.dws 2>/dev/null | head -10 || echo "no ~/.dws"
-            ls -la "$GITHUB_WORKSPACE/.dws-data" 2>/dev/null | head -10 || echo "no .dws-data"
             echo "::warning::认证包导出为空，跳过回写"
+            cat /tmp/export_err.txt 2>/dev/null | head -5 || true
             exit 0
           fi
           python -m pip install --quiet pynacl
@@ -142,3 +119,20 @@ jobs:
           with urllib.request.urlopen(r, timeout=25) as resp:
               print('认证包已回写 Secret, HTTP', resp.status, 'len=', len(val))
           PYEOF
+
+      - name: 发布到 gh-pages 分支
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          BuildVer=$(cat site/version.txt)
+          # 先把 site/ 存到仓库外，避免 clean 时误删
+          cp -r site /tmp/site-build
+          git fetch origin gh-pages 2>/dev/null || true
+          git checkout --orphan gh-pages-new
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          find . -maxdepth 1 ! -name '.' ! -name '.git' -exec rm -rf {} + 2>/dev/null || true
+          cp -r /tmp/site-build/. .
+          git add -A
+          git commit -m "发布看板 $BuildVer" || echo "无变化，跳过提交"
+          git push -f origin gh-pages-new:gh-pages
+          echo "已发布版本 $BuildVer 到 gh-pages"
