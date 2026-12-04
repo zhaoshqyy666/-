@@ -5237,7 +5237,12 @@ onDomReady(function(){
     setTimeout(poll, 4000);
   }
 
-  btn.addEventListener('click', function(e){
+  /* 用事件委托绑在 document 上：版本检查那段脚本会整体替换按钮节点，
+     直接绑在 btn 上的 addEventListener 会随旧节点一起失效（点了没反应就是这个原因）。 */
+  document.addEventListener('click', function(e){
+    var hit = (e.target && e.target.closest) ? e.target.closest('#btnUpdate') : null;
+    if(!hit) return;
+    var btn = hit;
     e.preventDefault(); e.stopImmediatePropagation();
 
     if(!REPO || REPO.indexOf('__') === 0){
