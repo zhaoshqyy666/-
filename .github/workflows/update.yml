@@ -110,8 +110,17 @@ jobs:
             echo "::warning::缺少 SECRET_WRITER_PAT，跳过认证包回写（下次运行可能因 token 轮换而失败）"
             exit 0
           fi
-          AUTH_B64=$(node node_modules/dingtalk-workspace-cli/bin/dws.js auth export --base64 2>/dev/null | tr -d '\n\r ')
+          EXPORT_OUT=$(node node_modules/dingtalk-workspace-cli/bin/dws.js auth export --base64 2>/tmp/export_err.txt) || true
+          AUTH_B64=$(printf '%s' "$EXPORT_OUT" | tr -d '\n\r ')
+          echo "导出字节数=${#AUTH_B64}"
           if [ -z "$AUTH_B64" ]; then
+            echo "--- export stderr ---"
+            cat /tmp/export_err.txt || true
+            echo "--- auth status ---"
+            node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json || true
+            echo "--- config dirs ---"
+            ls -la ~/.dws 2>/dev/null | head -10 || echo "no ~/.dws"
+            ls -la "$GITHUB_WORKSPACE/.dws-data" 2>/dev/null | head -10 || echo "no .dws-data"
             echo "::warning::认证包导出为空，跳过回写"
             exit 0
           fi
