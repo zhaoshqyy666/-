@@ -5245,11 +5245,38 @@ onDomReady(function(){
       return;
     }
     if(!TOK){
-      /* 未配置触发令牌（页面公开，不落库高权限 token）：直接打开 GitHub 更新页，
-         到页面后点一次 Run workflow 即完成抓取；更快的方式是让管理员配好 DASH_TRIGGER_TOKEN。 */
-      window.open('https://github.com/' + REPO + '/actions/workflows/update.yml', '_blank', 'noopener');
-      toastCloud('已打开 GitHub 更新页：点右上角 <b>Run workflow</b> 即开始抓取。'
-        + '<br>每天 10:00 会自动更新，无需手动操作。', 14000);
+      /* 2026-12-05 实测：把 PAT 内嵌进公开页，GitHub 密钥扫描会在十几分钟内自动吊销，
+         所以「页面内直触发」这条路在公开托管下不成立。这里改成不弹窗、只汇报状态：
+         告诉用户数据到哪天、上次构建时间、下一次自动抓取的时刻。 */
+      var DD = window.__D__ || {};
+      var cut = (DD.cut && DD.cut.date) || (DD.meta && DD.meta.cutoff && DD.meta.cutoff.date) || '—';
+      var built = (DD.meta && DD.meta.generated_at) || '—';
+      var p2 = String(built).match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+      var nowD = new Date(Date.now() + 8 * 3600 * 1000);      /* 北京时 */
+      var hBeij = nowD.getUTCHours();
+      var nextH = null;
+      for(var k = 0; k <= 12; k++){
+        var hh = (hBeij + k) % 24;
+        if(hh >= 9 && hh <= 20){ nextH = (k === 0 ? '现在这一轮' : (hh + ':00')); break; }
+      }
+      if(hBeij >= 21 || hBeij < 9){ nextH = '09:00'; }
+      /* 如果此刻正好有一轮自动抓取在跑（每小时一次），直接接进进度条，
+         这样「点一下」要么看到正在跑第几步，要么看到明确的「已是最新」。 */
+      getLastRun().then(function(run){
+        if(run && (run.status === 'queued' || run.status === 'in_progress')){
+          baselineRunId = null;
+          toastCloud('正在自动抓取中，下面是实时进度…', 6000);
+          startPoll();
+          return;
+        }
+        showStatus();
+      }).catch(showStatus);
+
+      function showStatus(){
+      toastCloud('数据已经是最新一版：<b>截至 ' + cut + '</b>，构建于 ' + built + '。'
+        + '<br><span style="opacity:.8">系统每小时自动抓取一次（09:00–20:00），下一次 <b>' + nextH + '</b>；'
+        + '源表当天没录完时不会出半截数据，所以页面日期可能落后一天，这是正常的。</span>', 16000);
+      }
       return;
     }
     if(polling){ toastCloud('正在更新中，请稍候…', 5000); return; }
