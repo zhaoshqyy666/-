@@ -76,6 +76,20 @@ jobs:
           print('injected repo=%s' % os.environ['GH_REPO_NAME'])
           PYEOF
 
+      # 月度目标不在仓库里（public 仓库不能放经营目标），走 Secret 还原。
+      # 缺这一步的后果很隐蔽：页面照常出，但「达成率 / 距目标缺口」全变成「—」。
+      - name: 还原月度目标配置
+        env:
+          TARGETS_B64: ${{ secrets.TARGETS_B64 }}
+        run: |
+          mkdir -p config
+          if [ -z "$TARGETS_B64" ]; then
+            echo "::warning::缺少 Secret TARGETS_B64，达成率与缺口会留空"
+            exit 0
+          fi
+          printf '%s' "$TARGETS_B64" | base64 -d > config/targets.csv
+          echo "目标行数=$(wc -l < config/targets.csv)"
+
       - name: 抓取并重建看板
         env:
           DWS_EXE: ${{ github.workspace }}/node_modules/.bin/dws
