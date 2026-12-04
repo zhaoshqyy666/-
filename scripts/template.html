@@ -68,6 +68,9 @@
   .stale-bar{background:#FFF7E0;border-bottom:1px solid #F0D48A;color:#6B4A00;font-size:12.5px;
              line-height:1.5;padding:8px 24px;text-align:center}
   .stale-bar b{color:#8A5A00}
+  /* 关键列缺失（如源表「省份」列被清空）：数据结论不可用，用红条挡住误读 */
+  .stale-bar.bad{background:#FDECEC;border-bottom-color:#F2B8B8;color:#8A1C1C}
+  .stale-bar.bad b{color:#8A1C1C}
   .topbar-in{display:flex;align-items:center;gap:14px;padding:12px 24px;max-width:1560px;margin:0 auto;
              min-height:calc(var(--topbar-h) - 1px)}
   .brand{display:flex;align-items:center;gap:11px;min-width:0}
@@ -1981,7 +1984,7 @@ function ownerStrip(st){
       mItems += '<span class="pf-i">' + esc(g.name) + '<i>去年 ' + fmtWan(g.last)
         + ' → 本期 0 · 同比 ' + fmtWanSignedF(g.dYoy) + '</i></span>';
     }
-    h += '<div class="people-foot"><span class="pf-k">已移交</span>' + mItems
+    h += '<div class="people-foot"><span class="pf-k">本期无销售</span>' + mItems
       + '<span class="pf-t">不占达成格；该 ' + fmtWanSignedF(lost) + ' 已计入全页同比</span></div>';
   }
   return h + '</div>';
@@ -4925,6 +4928,19 @@ onDomReady(function(){
   /* 数据新鲜度看门狗：截止日落后今天 ≥2 天就在顶栏下方顶一条黄条。
      它防的是「页面还在、数字不动」被误当成已更新（源表没录完 / 抓取失败都会这样）。 */
   function staleGuard(d){
+    /* 先看关键列是否缺失：省份列空 = 区域/省份结论全错，优先级高于「数据滞后」 */
+    var col = d && d.meta && d.meta.columns;
+    if(col && col.prov_missing){
+      var bad = document.createElement('div');
+      bad.className = 'stale-bar bad';
+      bad.setAttribute('role', 'alert');
+      bad.innerHTML = '本期 <b>「省份」列为空</b>（' + (col.cur_ym || '当期') + ' 有 '
+        + Math.round((col.prov_blank_share || 1) * 100) + '% 的销售额归到「未标注」）——'
+        + '省份、区域与归因结论不可用。请检查源表「省份」列后再抓取。';
+      var host0 = document.querySelector('.topbar');
+      if(host0 && host0.parentNode){ host0.parentNode.insertBefore(bad, host0.nextSibling); }
+      else { document.body.insertBefore(bad, document.body.firstChild); }
+    }
     var cut = (d && d.cut && d.cut.date) || (d && d.meta && d.meta.cutoff && d.meta.cutoff.date);
     if(!cut) return;
     var p = String(cut).split('-');

@@ -842,7 +842,7 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
 
     filled = _fill_blank_channel(rows, blank_ch, ch_src)
     return rows, {"rows": len(rows), "skipped": skipped, "sheet": sheet_name,
-                  "ch_filled": filled}
+                  "ch_filled": filled, "has_prov": "prov" in idx}
 
 
 def merge_by_priority(loaded: list[tuple[dict, list[dict]]]) -> tuple[list[dict], dict]:
@@ -1530,6 +1530,7 @@ def main() -> int:
                 per_source[src["key"]] = {**st, "name": src["name"]}
                 log(f"[{src['key']}] 读取 {st['rows']} 行（跳过 {st['skipped']}"
                     + (f"，渠道回填 {st['ch_filled']} 行" if st.get("ch_filled") else "")
+                    + ("" if st.get("has_prov", True) else "，⚠ 表头无「省份」列")
                     + "）")
             except Exception as e:  # noqa: BLE001
                 log(f"[{src['key']}] 读取失败: {e}")
@@ -1672,6 +1673,34 @@ def main() -> int:
     total_vol = sum(r[I_VOL] for r in agg["rows"])
     months = agg["dims"]["ym"]
     log(f"聚合 {len(agg['rows'])} 条 / 覆盖 {months[0]}~{months[-1]} / 销售额 {total_sales:,.2f}")
+
+    # —— 关键列完整性（2026-12-05 事故）——
+    # 某次云端导出缺「省份」列，100% 的行落进「未标注」，页面照常出，
+    # 但省份/区域结论全错（「增量由 未标注 拉动」这种话被当成事实发出去）。
+    # 统计当期三列的兜底占比：超阈值就置标记，页面挂红条，并写 warning。
+    cur_ym = months[-1]
+    dims_ = agg["dims"]
+
+    def _blank_share(pos, dim, label):
+        tot = 0.0
+        bad = 0.0
+        for r in agg["rows"]:
+            if dims_["ym"][r[0]] != cur_ym:
+                continue
+            tot += r[I_SALES]
+            if dims_[dim][r[pos]] == label:
+                bad += r[I_SALES]
+        return (bad / tot) if tot else 0.0
+
+    sh_prov = _blank_share(3, "prov", "未标注")
+    sh_owner = _blank_share(2, "owner", "未分配")
+    sh_ch = _blank_share(1, "ch", "未知渠道")
+    log(f"[列检查] {cur_ym} 省份未标注 {sh_prov*100:.1f}% / 责任人未分配 {sh_owner*100:.1f}%"
+        f" / 渠道未知 {sh_ch*100:.1f}%")
+    prov_missing = sh_prov > 0.15
+    if prov_missing:
+        log(f"[列检查] ⚠ 省份列空值占 {sh_prov*100:.1f}%（>15%）：源表「省份」列疑似缺失或被清空，"
+            "省份/区域结论不可用，页面会挂红色提示条")
     if cut:
         log(f"同期日口径：{cut['ym']} 截止 {cut['day']} 日；同比对比 {cut['ly']} "
             f"（mode={cut['mode']}，去年该月有 {cut['lyDays']} 天记录）")
@@ -1697,6 +1726,13 @@ def main() -> int:
             "content_watch": content_watch,
             "month_owner": minfo["month_owner"],
             "rows_raw": len(merged),
+            "columns": {
+                "cur_ym": cur_ym,
+                "prov_blank_share": round(sh_prov, 4),
+                "owner_blank_share": round(sh_owner, 4),
+                "ch_blank_share": round(sh_ch, 4),
+                "prov_missing": prov_missing,
+            },
             "rows_agg": len(agg["rows"]),
             "years": years,
             "months": months,

@@ -2006,7 +2006,7 @@ def people_strip(series, total: float, prov_note: bool = False,
             f'<i>去年 {fmt_wan(g["last"])} → 本期 0 · 同比 {fmt_wan_signed_f(g["dYoy"])}</i></span>'
             for g in muted)
         lost = sum(g["dYoy"] for g in muted)
-        foot = ('<div class="people-foot"><span class="pf-k">已移交</span>' + items
+        foot = ('<div class="people-foot"><span class="pf-k">本期无销售</span>' + items
                 + f'<span class="pf-t">不占达成格；该 {fmt_wan_signed_f(lost)} 已计入全页同比</span></div>')
     sum_txt = f'合计 <b>{fmt_wan(total)}</b>'
     if prov_note:
