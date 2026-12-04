@@ -1165,6 +1165,8 @@ const CUT = D.cut || null;
 const CLOSED = D.closed || ['美团优选','淘宝买菜'];
 const TARGETS = D.targets || {};
 const META = D.meta || {};
+const PARTIAL = !!(META.columns && META.columns.month_partial);
+/* 当月渠道未录全时，0 是「还没录」不是「停供」（2026-12-05 顾沁源） */
 
 function decodeRows(raw){
   var out = [];
@@ -3145,7 +3147,7 @@ function attrData(st, basis){
   function chNote(d){
     var ch = d.ch, cur = d.cur, base = d.base, diff = d.diff;
     if(base <= 0) return ch + ' 新开';
-    if(cur <= 0) return ch + ' 停供';
+    if(cur <= 0) return ch + (PARTIAL ? ' 本期无数据' : ' 停供');
     if(base < Math.max(5000, cur * 0.25)) return ch + ' 新开';
     return ch + ' ' + (diff < 0 ? '缩量' : '放量') + ' ' + Math.abs(diff/base*100).toFixed(0) + '%';
   }
@@ -3273,7 +3275,8 @@ function heatStyle(v, mx, dim){
    而不是留一句「需确认」让人去猜。 */
 function chPhrase(d){
   var ch = esc(d.ch), cur = d.cur, base = d.base, diff = d.diff;
-  if(base > 0 && cur <= 0) return ch + ' 停供（去年同期 ' + fmtAmt(base) + ' → 0）';
+  if(base > 0 && cur <= 0) return ch + (PARTIAL ? ' 本期无数据' : ' 停供')
+    + '（去年同期 ' + fmtAmt(base) + ' → 0）';
   if(base > 0 && cur > 0){
     var word = diff < 0 ? '缩量' : '放量';
     return ch + ' ' + word + ' ' + Math.abs((cur-base)/base*100).toFixed(0) + '%（' + fmtWanSignedF(diff) + '）';
@@ -3290,7 +3293,7 @@ function provChHint(dlist){
     .sort(function(a,b){ return a.diff - b.diff; });
   if(!dn.length) return '';
   var m = dn[0];
-  if(m.base > 0 && m.cur <= 0) return esc(m.ch) + '停供';
+  if(m.base > 0 && m.cur <= 0) return esc(m.ch) + (PARTIAL ? '本期无数据' : '停供');
   if(m.base > 0) return esc(m.ch) + '缩量' + Math.abs((m.cur-m.base)/m.base*100).toFixed(0) + '%';
   return esc(m.ch) + '减少';
 }

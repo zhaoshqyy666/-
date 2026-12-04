@@ -272,10 +272,14 @@ def scope_ly_owner(rows, cur_year: str, scope: dict):
     return out
 
 
+MONTH_PARTIAL = False   # 当月渠道未录全：文案把「停供」改成「本期无数据」
+
+
 def load_dataset() -> dict:
-    global _LY_SCOPE, _LY_SCOPE_YEAR
+    global _LY_SCOPE, _LY_SCOPE_YEAR, MONTH_PARTIAL
     p = DATA_DIR / "dataset.json"
     ds = json.loads(p.read_text(encoding="utf-8"))
+    MONTH_PARTIAL = bool((ds.get("meta") or {}).get("columns", {}).get("month_partial"))
     merge_owner_alias(ds)
     dims = ds["dims"]
     ds["_rows"] = decode_rows(ds["rows"], dims)
@@ -963,7 +967,7 @@ def attr_data(rows, ly_rows, year, months, chs, ows, provs, basis="yoy",
         if base <= 0:
             return f"{ch} 新开"
         if cur <= 0:
-            return f"{ch} 停供"
+            return f"{ch} {'本期无数据' if MONTH_PARTIAL else '停供'}"
         # 基期只有几千块时百分比会飙到 +900%，读起来像异常，实际就是「从无到有」
         if base < max(5000.0, cur * 0.25):
             return f"{ch} 新开"
@@ -1207,7 +1211,8 @@ def _ch_phrase(d: dict) -> str:
     """单个渠道增减的确定说法：停供 / 缩量 x% / 放量 x% / 新开。"""
     ch, cur, base, diff = esc(d["ch"]), d["cur"], d["base"], d["diff"]
     if base > 0 and cur <= 0:
-        return f"{ch} 停供（去年同期 {fmt_amt(base)} → 0）"
+        word = "本期无数据" if MONTH_PARTIAL else "停供"
+        return f"{ch} {word}（去年同期 {fmt_amt(base)} → 0）"
     if base > 0 and cur > 0:
         word = "缩量" if diff < 0 else "放量"
         return f"{ch} {word} {abs((cur - base) / base) * 100:.0f}%（{fmt_wan_signed_f(diff)}）"
@@ -1314,7 +1319,7 @@ def prov_channel_hint(dlist) -> str:
         return ""
     m = dn[0]
     if m["base"] > 0 and m["cur"] <= 0:
-        return f"{esc(m['ch'])}停供"
+        return f"{esc(m['ch'])}{'本期无数据' if MONTH_PARTIAL else '停供'}"
     if m["base"] > 0:
         return f"{esc(m['ch'])}缩量{abs((m['cur'] - m['base']) / m['base']) * 100:.0f}%"
     return f"{esc(m['ch'])}减少"

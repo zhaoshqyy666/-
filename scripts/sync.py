@@ -1722,6 +1722,17 @@ def main() -> int:
     sh_ch = _blank_share(1, "ch", "未知渠道")
     log(f"[列检查] {cur_ym} 省份未标注 {sh_prov*100:.1f}% / 责任人未分配 {sh_owner*100:.1f}%"
         f" / 渠道未知 {sh_ch*100:.1f}%")
+    # 当月渠道覆盖：只有两三个渠道有数＝本月还没录全（不是渠道停供）。
+    # 这个标记决定文案说「停供」还是「本期无数据」——2026-12-05 顾沁源事件就是
+    # 把「12 月小象超市还没录」写成了「停供 / 已移交」。
+    def _ch_cnt(ym):
+        return len({dims_["ch"][r[1]] for r in agg["rows"] if dims_["ym"][r[0]] == ym})
+
+    ch_cur = _ch_cnt(cur_ym)
+    ch_prev = _ch_cnt(months[-2]) if len(months) > 1 else ch_cur
+    month_partial = ch_cur < max(2, ch_prev * 0.6)
+    log(f"[列检查] {cur_ym} 渠道覆盖 {ch_cur} 个（上月 {ch_prev} 个）"
+        + ("，本月尚未录全，渠道归因按「本期无数据」表述" if month_partial else ""))
     prov_missing = sh_prov > 0.15
     if prov_missing:
         log(f"[列检查] ⚠ 省份列空值占 {sh_prov*100:.1f}%（>15%）：源表「省份」列疑似缺失或被清空，"
@@ -1757,6 +1768,9 @@ def main() -> int:
                 "owner_blank_share": round(sh_owner, 4),
                 "ch_blank_share": round(sh_ch, 4),
                 "prov_missing": prov_missing,
+                "ch_cur": ch_cur,
+                "ch_prev": ch_prev,
+                "month_partial": month_partial,
             },
             "rows_agg": len(agg["rows"]),
             "years": years,
