@@ -108,14 +108,27 @@ jobs:
           fi
           python scripts/build_dashboard.py
 
-      # 【隐私】免费版 GitHub Pages 只能公开托管，而页面含全量销售额。
-      # 因此发布前把 index.html 加密成「口令解锁」页：仓库存密文，浏览器用口令解密渲染。
-      - name: 加密发布产物（口令解锁）
+      # 口径体检：销售额/同比/达成率的加总与页面显示必须自洽，改完计算逻辑必跑
+      - name: 口径体检（加总自洽性）
+        continue-on-error: true
+        run: |
+          python scripts/verify_math.py --quick || echo "::warning::口径体检有告警，见上方输出"
+
+      # 【可选】口令加密发布。默认关闭（明文发布，打开即看）。
+      # 想开启：仓库 Settings → Secrets and variables → Actions → Variables
+      # 新建 PUBLISH_ENCRYPTED = true，并配好 Secret DASH_PASSWORD。
+      # 2026-12-05 用户反馈桌面端输口令打不开，故先关掉加密，功能保留待复查。
+      - name: 加密发布产物（口令解锁，可选）
         env:
+          ENC_ON: ${{ vars.PUBLISH_ENCRYPTED }}
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
         run: |
+          if [ "$ENC_ON" != "true" ]; then
+            echo "未开启加密（PUBLISH_ENCRYPTED≠true），本次按明文发布"
+            exit 0
+          fi
           if [ -z "$DASH_PASSWORD" ]; then
-            echo "::error::缺少 Secret DASH_PASSWORD，为避免把经营数据明文公开，本次不发布"
+            echo "::error::开启了加密但缺少 Secret DASH_PASSWORD，为避免明文公开，停止发布"
             exit 1
           fi
           node scripts/encrypt_site.mjs
@@ -166,7 +179,8 @@ jobs:
           BuildVer=$(cat site/version.txt)
           # 数据签名＝数据集 + 模板指纹。一天跑 4 次时，只有内容真的变了才发布，
           # 否则会白白刷新版本号，让人以为「数据更新了」其实只是重跑。
-          SIG=$( (cat data/dataset.json; cat site/tpl_hash.txt 2>/dev/null || true) | sha256sum | cut -d' ' -f1 )
+          ENC_TAG=$([ "${{ vars.PUBLISH_ENCRYPTED }}" = "true" ] && echo enc || echo plain)
+          SIG=$( ({ cat data/dataset.json; cat site/tpl_hash.txt 2>/dev/null || true; echo "$ENC_TAG"; } | sha256sum | cut -d' ' -f1 ) )
           git fetch origin gh-pages --depth=1 >/dev/null 2>&1 || true
           OLD_SIG=$(git show origin/gh-pages:state.txt 2>/dev/null | tr -d '\r\n' || true)
           if [ -n "$OLD_SIG" ] && [ "$OLD_SIG" = "$SIG" ]; then
