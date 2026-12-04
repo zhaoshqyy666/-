@@ -1932,8 +1932,10 @@ def owner_series(rows, targets, year, months, chs, ows, ly_rows=None, provs=None
     # 2026-11 差的 36.2 万全部落在代双双名下
     for g in vanished_series(rows, ly_rows if ly_rows is not None else rows,
                              year, months, chs, ows, "ow", provs=provs):
-        g["tgt"] = 0.0
-        g["rate"] = None
+        # 目标照常取：本期 0 但配了目标的人（如 2026-12 顾沁源：渠道未录入）
+        # 必须占一格 0 达成，不能当成「无目标」折进脚注
+        g["tgt"] = tmap.get(g["name"]) or 0.0
+        g["rate"] = (g["s"] / g["tgt"]) if g["tgt"] > 0 else None
         arr.append(g)
     return arr, total
 

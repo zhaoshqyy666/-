@@ -1892,7 +1892,16 @@ function ownerStrip(st){
      口径与 build_dashboard.people_strip 逐项一致。 */
   /* 与 build_dashboard.people_strip 同口径：配了目标的人即便本期 0 也要占一格（0 达成），
      折进脚注的只有「本期 0 且无目标」的真离岗/未配目标者。 */
-  var muted = vanishRows(st, 'ow').filter(function(g){ return !(tmap[g.name] > 0); });
+  var goneAll = vanishRows(st, 'ow');
+  var muted = goneAll.filter(function(g){ return !(tmap[g.name] > 0); });
+  var goneLive = goneAll.filter(function(g){ return (tmap[g.name] || 0) > 0; });
+  if(goneLive.length){
+    /* 配了目标却本期 0：占一格 0 达成。与 build_dashboard 同口径，否则预渲染与 JS 会打架 */
+    list = list.concat(goneLive.map(function(g){
+      return {name:g.name, s:0, share:0, mom:null, yoy:null, dYoy:g.dYoy,
+              dMom:null, last:g.last, prev:0, gone:true};
+    }));
+  }
   if(!list.length && !muted.length) return '';
   list = list.slice(0, 8);
   var items = list.map(function(r){
