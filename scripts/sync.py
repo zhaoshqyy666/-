@@ -809,6 +809,10 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
             break
     if idx is None:
         raise RuntimeError(f"{src['file']} 未找到表头（需含 渠道/月份/销售额）")
+    if "prov" not in idx:
+        # 表头少了「省份」时把实际表头打出来，省得靠猜：是改名了还是整列被删
+        log(f"[{src.get('key', '?')}] ⚠ 未匹配「省份」列，表头实际为："
+            + " | ".join(names[:18]))
 
     rows: list[dict] = []
     skipped = 0
