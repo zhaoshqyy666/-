@@ -1746,7 +1746,9 @@ def main() -> int:
 
     dataset = {
         "meta": {
-            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            # 统一北京时间：Actions 跑在 UTC，若用它，「更新于」会比实际早 8 小时，
+            # 早上打开会以为昨晚 22 点才更新过一次
+            "generated_at": datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S"),
             "sources": statuses,
             "source_freshness": [
                 {
