@@ -1,13 +1,13 @@
 name: 初始化钉钉授权（仅首次运行一次）
 
-# 在 Actions 页面手动运行 → 日志里出现设备码 → 用钉钉 App 扫码确认 →
-# 工作流导出认证包并存为 Secret DWS_AUTH_B64。之后日常抓取会自动续期，无需再扫码。
+# 在 Actions 页面手动运行 → 日志出现设备码 → 用钉钉 App 扫码确认 →
+# 工作流把可迁移认证包(base64)打印到日志；部署程序读取后写入仓库 Secret DWS_AUTH_B64。
+# 之后日常抓取用 refresh token 自动续期，无需再扫码（到期约 1 个月，重跑本工作流即可）。
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  secrets: write
+  contents: read
 
 jobs:
   setup:
@@ -22,18 +22,21 @@ jobs:
           DWS_CONFIG_DIR: ${{ github.workspace }}/.dws-data
         run: |
           mkdir -p .dws-data
-          # 设备码登录会打印二维码链接与码；保持进程等待扫码完成
-          node node_modules/dingtalk-workspace-cli/bin/dws.js auth login --device 2>&1 | tee /tmp/login.log
+          set -o pipefail
+          node node_modules/dingtalk-workspace-cli/bin/dws.js auth login --device --no-browser 2>&1 | tee login.log
+          echo "=== 登录状态 ==="
           node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json
 
-      - name: 导出认证包并存为 Secret
+      - name: 导出可迁移认证包（base64，打印到日志）
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DWS_CONFIG_DIR: ${{ github.workspace }}/.dws-data
         run: |
           AUTH_B64=$(node node_modules/dingtalk-workspace-cli/bin/dws.js auth export --base64 2>/dev/null | tr -d '\n\r ')
           if [ -z "$AUTH_B64" ]; then
-            echo "::error::认证包导出失败"
+            echo "::error::认证包导出失败，请确认扫码已完成"
             exit 1
           fi
-          printf '%s' "$AUTH_B64" | gh secret set DWS_AUTH_B64
-          echo "Secret DWS_AUTH_B64 已写入，首次授权完成。若 refresh token 到期（约 1 个月），重跑本工作流扫码即可。"
+          echo "===AUTH_PACKAGE_BEGIN==="
+          echo "$AUTH_B64"
+          echo "===AUTH_PACKAGE_END==="
+          echo "认证包长度: ${#AUTH_B64}"

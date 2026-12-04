@@ -39,7 +39,6 @@ jobs:
             echo "::error::缺少 Secret DWS_AUTH_B64，请先在 Actions 页面运行一次「初始化钉钉授权」工作流"
             exit 1
           fi
-          mkdir -p "$HOME/.dws"
           printf '%s' "$DWS_AUTH_B64" | base64 -d > /tmp/dws-auth.tar.gz
           node node_modules/dingtalk-workspace-cli/bin/dws.js auth import -i /tmp/dws-auth.tar.gz --force -y
           node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json
@@ -63,9 +62,6 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           mkdir -p data logs output .dws-data
-          # 上次运行的源表副本，供抓取失败时兜底
-          git show origin/cache:data/社团综合数据库.xlsx > data/社团综合数据库.xlsx 2>/dev/null || true
-          git show origin/cache:data/社区团购2025年销售明细.xlsx > data/社区团购2025年销售明细.xlsx 2>/dev/null || true
           python scripts/sync.py
           SYNC_RC=$?
           if [ "$SYNC_RC" -ne 0 ]; then
@@ -79,22 +75,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           BuildVer=$(cat site/version.txt)
-          # 用孤立分支托管站点文件
-          git fetch origin gh-pages || true
+          # 先把 site/ 存到仓库外，避免 clean 时误删
+          cp -r site /tmp/site-build
+          git fetch origin gh-pages 2>/dev/null || true
           git checkout --orphan gh-pages-new
           git rm -rf --cached . >/dev/null 2>&1 || true
           find . -maxdepth 1 ! -name '.' ! -name '.git' -exec rm -rf {} + 2>/dev/null || true
-          cp -r site/. .
+          cp -r /tmp/site-build/. .
           git add -A
           git commit -m "发布看板 $BuildVer" || echo "无变化，跳过提交"
           git push -f origin gh-pages-new:gh-pages
-
-      - name: 回写数据快照到 cache 分支
-        run: |
-          git checkout main
-          git checkout -B cache
-          mkdir -p data
-          cp data/社团综合数据库.xlsx data/社区团购2025年销售明细.xlsx data/
-          git add -f data/*.xlsx
-          git commit -m "缓存源表快照 $(date -u +%Y%m%d%H%M%S)" || echo "无变化"
-          git push -f origin cache
+          echo "已发布版本 $BuildVer 到 gh-pages"
