@@ -69,12 +69,11 @@ jobs:
 
       - name: 抓取并重建看板
         env:
-          DWS_CONFIG_DIR: ${{ github.workspace }}/.dws-data
           DWS_EXE: ${{ github.workspace }}/node_modules/.bin/dws
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: '1'
         run: |
-          mkdir -p data logs output .dws-data
+          mkdir -p data logs output
           python scripts/sync.py
           SYNC_RC=$?
           if [ "$SYNC_RC" -ne 0 ]; then
@@ -106,7 +105,6 @@ jobs:
         if: always()
         env:
           WRITER_PAT: ${{ secrets.SECRET_WRITER_PAT }}
-          DWS_CONFIG_DIR: ${{ github.workspace }}/.dws-data
         run: |
           if [ -z "$WRITER_PAT" ]; then
             echo "::warning::缺少 SECRET_WRITER_PAT，跳过认证包回写（下次运行可能因 token 轮换而失败）"
