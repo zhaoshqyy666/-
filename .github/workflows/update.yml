@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: '0 2 * * *'
   workflow_dispatch:
+    inputs:
+      cutoff:
+        description: '数据截止日 YYYY-MM-DD（留空＝自动：北京时间昨天）'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -72,10 +77,13 @@ jobs:
           DWS_EXE: ${{ github.workspace }}/node_modules/.bin/dws
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: '1'
+          SYNC_CUTOFF_DATE: ${{ inputs.cutoff }}
         run: |
           mkdir -p data logs output
+          set +e
           python scripts/sync.py
           SYNC_RC=$?
+          set -e
           if [ "$SYNC_RC" -ne 0 ]; then
             echo "::error::抓取未通过门禁（exit=$SYNC_RC），保留上一版看板，不发布"
             exit "$SYNC_RC"
