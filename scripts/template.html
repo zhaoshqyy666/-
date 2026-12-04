@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
 <meta name="wb-build" content="__BUILD_ID__">
 <title>社区团购销售数据看板</title>
 <style>
@@ -63,6 +64,10 @@
   /* ---------- 顶栏 ---------- */
   .topbar{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);
           border-bottom:1px solid var(--line)}
+  /* 数据新鲜度黄条：只在「截止日落后今天 ≥2 天」时由 JS 插入 */
+  .stale-bar{background:#FFF7E0;border-bottom:1px solid #F0D48A;color:#6B4A00;font-size:12.5px;
+             line-height:1.5;padding:8px 24px;text-align:center}
+  .stale-bar b{color:#8A5A00}
   .topbar-in{display:flex;align-items:center;gap:14px;padding:12px 24px;max-width:1560px;margin:0 auto;
              min-height:calc(var(--topbar-h) - 1px)}
   .brand{display:flex;align-items:center;gap:11px;min-width:0}
@@ -4917,6 +4922,28 @@ onDomReady(function(){
     try{ rebuild('msOwner', ui.owner); }catch(e){}
   }
 
+  /* 数据新鲜度看门狗：截止日落后今天 ≥2 天就在顶栏下方顶一条黄条。
+     它防的是「页面还在、数字不动」被误当成已更新（源表没录完 / 抓取失败都会这样）。 */
+  function staleGuard(d){
+    var cut = (d && d.cut && d.cut.date) || (d && d.meta && d.meta.cutoff && d.meta.cutoff.date);
+    if(!cut) return;
+    var p = String(cut).split('-');
+    if(p.length !== 3) return;
+    var c = new Date(+p[0], +p[1] - 1, +p[2]);
+    var now = new Date(); now.setHours(0, 0, 0, 0);
+    var lag = Math.round((now - c) / 86400000);
+    if(!(lag >= 2)) return;
+    if(document.querySelector('.stale-bar')) return;
+    var bar = document.createElement('div');
+    bar.className = 'stale-bar';
+    bar.setAttribute('role', 'status');
+    bar.innerHTML = '数据只到 <b>' + cut + '</b>，已滞后 <b>' + lag + ' 天</b>'
+      + '。可能是源表还没录完或今日自动更新失败 —— 点右上「更新」可立即重抓。';
+    var host = document.querySelector('.topbar');
+    if(host && host.parentNode){ host.parentNode.insertBefore(bar, host.nextSibling); }
+    else { document.body.insertBefore(bar, document.body.firstChild); }
+  }
+
   function boot(d, m){
     if(started || !d || !d.dims) return;
     started = true;
@@ -4929,6 +4956,7 @@ onDomReady(function(){
     s.textContent = el.textContent;
     document.body.appendChild(s);
     refreshMetaLine(d);
+    try{ staleGuard(d); }catch(e){}
   }
 
   /* 直接启动：数据内联在 __INLINE_D__ / __INLINE_M__，无网络依赖 */

@@ -3,7 +3,10 @@ name: 更新社区团购销售看板数据
 # 每天北京时间 10:00（UTC 02:00）自动抓取；也可在 Actions 页面手动点 Run workflow
 on:
   schedule:
-    - cron: '0 2 * * *'
+    # 北京时间 10:00 / 12:00 / 14:00 / 17:00 各跑一次。
+    # 为什么不是一次：源表当天常常上午才录完，10:00 那次会被门禁拦下；
+    # 只跑一次＝当天整天停在旧数据，所以后续时段自动补跑（数据无变化会自动跳过发布）。
+    - cron: '0 2,4,6,9 * * *'
   workflow_dispatch:
     inputs:
       cutoff:
@@ -13,6 +16,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: dashboard-update
@@ -90,6 +94,19 @@ jobs:
           fi
           python scripts/build_dashboard.py
 
+      # 【隐私】免费版 GitHub Pages 只能公开托管，而页面含全量销售额。
+      # 因此发布前把 index.html 加密成「口令解锁」页：仓库存密文，浏览器用口令解密渲染。
+      - name: 加密发布产物（口令解锁）
+        env:
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+        run: |
+          if [ -z "$DASH_PASSWORD" ]; then
+            echo "::error::缺少 Secret DASH_PASSWORD，为避免把经营数据明文公开，本次不发布"
+            exit 1
+          fi
+          node scripts/encrypt_site.mjs
+          ls -lh site/index.html site/version.txt
+
       # 【关键】OAuth refresh token 每次使用后会轮换，若不回写，下次运行即失效。
       # 必须放在「发布到 gh-pages」之前：发布步骤会清空工作目录（含 node_modules）。
       - name: 回写刷新后的钉钉认证包
@@ -133,6 +150,16 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           BuildVer=$(cat site/version.txt)
+          # 数据签名＝数据集 + 模板指纹。一天跑 4 次时，只有内容真的变了才发布，
+          # 否则会白白刷新版本号，让人以为「数据更新了」其实只是重跑。
+          SIG=$( (cat data/dataset.json; cat site/tpl_hash.txt 2>/dev/null || true) | sha256sum | cut -d' ' -f1 )
+          git fetch origin gh-pages --depth=1 >/dev/null 2>&1 || true
+          OLD_SIG=$(git show origin/gh-pages:state.txt 2>/dev/null | tr -d '\r\n' || true)
+          if [ -n "$OLD_SIG" ] && [ "$OLD_SIG" = "$SIG" ]; then
+            echo "数据与模板均无变化（SIG=$SIG），跳过发布，保持已发布版本不动"
+            exit 0
+          fi
+          echo "将发布：SIG=$SIG（上次 $OLD_SIG）"
           # 先把 site/ 存到仓库外，避免 clean 时误删
           cp -r site /tmp/site-build
           git fetch origin gh-pages 2>/dev/null || true
@@ -140,7 +167,56 @@ jobs:
           git rm -rf --cached . >/dev/null 2>&1 || true
           find . -maxdepth 1 ! -name '.' ! -name '.git' -exec rm -rf {} + 2>/dev/null || true
           cp -r /tmp/site-build/. .
+          echo "$SIG" > state.txt
           git add -A
           git commit -m "发布看板 $BuildVer" || echo "无变化，跳过提交"
           git push -f origin gh-pages-new:gh-pages
           echo "已发布版本 $BuildVer 到 gh-pages"
+
+      # 失败一定要让人知道：页面不会自己喊「我停了」，所以用仓库 Issue 当告警通道（零成本）。
+      - name: 失败告警（自动开 Issue）
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          tok, repo = os.environ['GH_TOKEN'], os.environ['GITHUB_REPOSITORY']
+          run = '%s/%s/actions/runs/%s' % (os.environ['GITHUB_SERVER_URL'], repo, os.environ['GITHUB_RUN_ID'])
+          import datetime
+          day = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime('%Y-%m-%d')
+          title = '【看板更新失败】' + day
+          body = ('自动抓取/发布未通过，线上仍是上一版。\n\n- 运行记录：%s\n'
+                  '- 触发方式：%s\n\n常见原因：钉钉授权失效、源表当日未录完（被门禁拦下）、钉钉导出滞后。\n'
+                  '如果是源表未录完，后续时段（12:00/14:00/17:00）会自动重试，无需处理。' ) % (run, os.environ.get('GITHUB_EVENT_NAME', ''))
+          hdr = {'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github+json'}
+          api = 'https://api.github.com/repos/%s/issues' % repo
+          req = urllib.request.Request(api + '?state=open&per_page=50', headers=hdr)
+          opened = json.load(urllib.request.urlopen(req, timeout=20))
+          if any(i['title'] == title and 'pull_request' not in i for i in opened):
+              print('同标题 Issue 已存在，跳过重复创建')
+          else:
+              data = json.dumps({'title': title, 'body': body}).encode()
+              r = urllib.request.Request(api, data=data, method='POST', headers={**hdr, 'Content-Type': 'application/json'})
+              with urllib.request.urlopen(r, timeout=20) as resp:
+                  print('已创建告警 Issue，HTTP', resp.status)
+          PY
+
+      - name: 成功后关闭告警
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          tok, repo = os.environ['GH_TOKEN'], os.environ['GITHUB_REPOSITORY']
+          hdr = {'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github+json'}
+          api = 'https://api.github.com/repos/%s/issues' % repo
+          opened = json.load(urllib.request.urlopen(urllib.request.Request(api + '?state=open&per_page=50', headers=hdr), timeout=20))
+          for it in opened:
+              if it.get('title', '').startswith('【看板更新失败】') and 'pull_request' not in it:
+                  d = json.dumps({'state': 'closed'}).encode()
+                  urllib.request.urlopen(urllib.request.Request('%s/%d' % (api, it['number']), data=d, method='PATCH',
+                      headers={**hdr, 'Content-Type': 'application/json'}), timeout=20)
+                  print('已关闭告警 Issue #%d' % it['number'])
+          PY
