@@ -812,7 +812,15 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
     if "prov" not in idx:
         # 表头少了「省份」时把实际表头打出来，省得靠猜：是改名了还是整列被删
         log(f"[{src.get('key', '?')}] ⚠ 未匹配「省份」列，表头实际为："
-            + " | ".join(names[:18]))
+            + " | ".join(names[:18] or ["<空>"]))
+        # 位置兜底：源表结构固定为 … 负责人 | 省份 | 仓组 …
+        # 2026-12-05 实测就是「省份」这格表头文字被清空（数据还在），
+        # 不改源表也能救回来；数据若也空了，列检查会继续报 100% 未标注。
+        if "owner" in idx and "wh" in idx and idx["wh"] == idx["owner"] + 2:
+            cand = idx["owner"] + 1
+            if cand < len(names) and not names[cand]:
+                idx["prov"] = cand
+                log(f"[{src.get('key', '?')}] 表头「省份」为空，已按位置（负责人后一列）取用")
 
     rows: list[dict] = []
     skipped = 0
