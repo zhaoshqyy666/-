@@ -661,6 +661,18 @@ COLMAP = {
     "省份": "prov", "仓组": "wh", "物料编码": "sku", "通用名称": "item", "品类": "cat",
     "销量": "vol", "销售额": "sales",
 }
+# 东家改表头是常事（2026-12-05：云端导出整列「省份」表头消失，100% 行落进「未标注」）。
+# 同义列名一并认，避免改一个字就整页区域结论失效。
+COL_ALIAS = {
+    "省": "prov", "省区": "prov", "所属省份": "prov", "地区": "prov", "区域省份": "prov",
+    "责任人": "owner", "负责人员": "owner",
+    "品名": "item", "产品名称": "item", "规格名称": "item",
+    "品类名称": "cat", "大类": "cat",
+    "销售金额": "sales", "金额": "sales",
+    "数量": "vol", "销售数量": "vol",
+    "仓库组": "wh", "仓组名称": "wh",
+    "年月": "month",
+}
 
 # 省份 -> 大区（导航栏「区域」筛选用；源表无区域列，按省份归集）
 REGION_ORDER = ["华东", "华北", "华中", "华南", "西南", "西北", "东北", "其他"]
@@ -790,7 +802,8 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
         if row is None:
             break
         names = [clean_text(c) for c in row]
-        mapping = {COLMAP[n]: i for i, n in enumerate(names) if n in COLMAP}
+        mapping = {(COLMAP.get(n) or COL_ALIAS.get(n)): i
+                   for i, n in enumerate(names) if (COLMAP.get(n) or COL_ALIAS.get(n))}
         if "ch" in mapping and "month" in mapping and "sales" in mapping:
             idx = mapping
             break

@@ -1950,8 +1950,11 @@ def people_strip(series, total: float, prov_note: bool = False,
     # 已移交（去年有、今年 0）的人不占达成格：他们没有本期销售额、也没有目标，
     # 留一格「0（去年 36.2 万）」既浪费一列，又让 5 个在岗的人看起来像 6 个人在分目标。
     # 折成卡片底部一行脚注，同比缺口仍然交代清楚。
-    live = [r for r in arr if not r.get("gone")]
-    muted = [r for r in arr if r.get("gone")]
+    # 「本期 0」不等于「已移交」：2026-12-05 用户纠正——顾沁源渠道正常，只是当月
+    # 还没录入。判据改成「本期 0 且目标也为 0」才算离岗折进脚注；配了目标的人
+    # 必须占一格（0 达成），否则读者会以为他不在岗、缺口无人负责。
+    live = [r for r in arr if not (r.get("gone") and r["tgt"] <= 0)]
+    muted = [r for r in arr if r.get("gone") and r["tgt"] <= 0]
     cells = []
     for r in live[:8]:
         rate = r["rate"]
