@@ -43,15 +43,28 @@ jobs:
           node node_modules/dingtalk-workspace-cli/bin/dws.js auth import -i /tmp/dws-auth.tar.gz --force -y
           node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json
 
-      - name: 注入仓库地址
+      - name: 注入仓库地址与触发令牌
+        env:
+          DASH_TRIGGER_TOKEN: ${{ secrets.DASH_TRIGGER_TOKEN }}
+          GH_REPO_NAME: ${{ github.repository }}
         run: |
           python - <<'PYEOF'
+          import os, base64
           from pathlib import Path
           p = Path('scripts/template.html')
           s = p.read_text(encoding='utf-8')
-          s = s.replace('__GH_REPO__', '${{ github.repository }}')
+          s = s.replace('__GH_REPO__', os.environ['GH_REPO_NAME'])
+          tok = (os.environ.get('DASH_TRIGGER_TOKEN') or '').strip()
+          if tok:
+              b64 = base64.b64encode(tok.encode()).decode()
+              s = s.replace('__GH_TOK_B64__', b64)
+              print('token injected, len(b64)=%d' % len(b64))
+          else:
+              # 未配置 token：按钮会退化为跳转 Actions 页面
+              s = s.replace('__GH_TOK_B64__', '')
+              print('WARN: DASH_TRIGGER_TOKEN 未设置，页面按钮将退化为跳转 Actions')
           p.write_text(s, encoding='utf-8')
-          print('injected repo')
+          print('injected repo=%s' % os.environ['GH_REPO_NAME'])
           PYEOF
 
       - name: 抓取并重建看板

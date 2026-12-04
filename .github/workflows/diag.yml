@@ -1,0 +1,28 @@
+name: 诊断授权刷新（临时）
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 安装 dws
+        run: npm install dingtalk-workspace-cli@1.0.71
+
+      - name: 导入并检查
+        env:
+          DWS_AUTH_B64: ${{ secrets.DWS_AUTH_B64 }}
+        run: |
+          printf '%s' "$DWS_AUTH_B64" | base64 -d > /tmp/dws-auth.tar.gz
+          node node_modules/dingtalk-workspace-cli/bin/dws.js auth import -i /tmp/dws-auth.tar.gz --force -y || true
+          echo "===== STATUS AFTER IMPORT ====="
+          node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json || true
+          echo "===== TRY A LIGHT API CALL (forces refresh) ====="
+          node node_modules/dingtalk-workspace-cli/bin/dws.js sheet list --node amweZ92PV6vrjEj7fqk6PeP9VxEKBD6p -f json 2>&1 | head -30 || true
+          echo "===== STATUS AFTER CALL ====="
+          node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json || true

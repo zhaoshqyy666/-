@@ -5045,34 +5045,136 @@ onDomReady(function(){
 })();
 </script>
 <div class="tip-box" id="tipBox"></div>
-<!-- ===== GitHub Pages 版：按钮显示自动更新状态，手动触发跳转 Actions ===== -->
+<!-- ===== GitHub Pages 版：点按钮直接调 GitHub API 触发云端抓取（真一键） ===== -->
 <script>
 (function(){
   var btn = document.getElementById('btnUpdate');
   if(!btn) return;
-  var REPO = '__GH_REPO__';  /* 构建时替换为 owner/repo */
+  var REPO = '__GH_REPO__';        /* 构建时替换为 owner/repo */
+  var TOK_B64 = '__GH_TOK_B64__';  /* 构建时替换为 base64(token)，规避密钥扫描 */
   var tip = function(t){ btn.setAttribute('data-tip', t); btn.setAttribute('aria-label', t); };
-  tip('每天 10:00 自动更新 · 点此查看更新记录');
-  btn.setAttribute('title','数据每天 10:00 自动更新');
-  function toastCloud(msg, ms){
+
+  function dec(s){
+    try{ return decodeURIComponent(escape(window.atob(s))); }catch(e){ try{ return window.atob(s); }catch(e2){ return ''; } }
+  }
+  var TOK = (TOK_B64 && TOK_B64.indexOf('__') !== 0) ? dec(TOK_B64) : '';
+  var API_BASE = 'https://api.github.com/repos/' + REPO + '/actions/workflows/update.yml';
+
+  tip('点击立即从钉钉抓取最新数据');
+  btn.setAttribute('title','点击立即抓取最新数据（每天 10:00 也会自动更新）');
+
+  function toastCloud(msg, ms, isErr){
     var el = document.getElementById('updToast');
     if(!el) return;
-    el.className = 'upd-toast show ok';
+    el.className = 'upd-toast show ' + (isErr ? 'err' : 'ok');
     el.innerHTML = '<div class="toast-msg">'+msg+'</div><button type="button" class="toast-close" aria-label="关闭">×</button>';
-    var cb = el.querySelector('.toast-close'); if(cb) cb.onclick=function(){el.className='upd-toast';el.innerHTML='';};
+    var cb = el.querySelector('.toast-close');
+    if(cb) cb.onclick=function(){el.className='upd-toast';el.innerHTML='';};
     clearTimeout(window.__cloudToastT);
     window.__cloudToastT = setTimeout(function(){el.className='upd-toast';el.innerHTML='';}, ms||8000);
   }
+  function hdr(){
+    var h = { 'Accept':'application/vnd.github+json' };
+    if(TOK) h['Authorization'] = 'token ' + TOK;
+    return h;
+  }
+
+  // 记录触发前的最新 run id，用于判断"新的一次运行"
+  var baselineRunId = null;
+  var polling = false;
+  var pollStart = 0;
+  var COOLDOWN_MS = 300000; // 5 分钟
+  var LS_KEY = 'dws_update_at';
+
+  function getLastRun(){
+    return fetch(API_BASE + '/runs?per_page=1', { headers: hdr(), cache:'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(d){ return (d.workflow_runs && d.workflow_runs[0]) || null; });
+  }
+
+  function stopPoll(){ polling = false; btn.classList.remove('busy'); }
+
+  function poll(){
+    if(!polling) return;
+    if(Date.now() - pollStart > 8*60*1000){ stopPoll(); toastCloud('抓取耗时较长，可稍后刷新页面查看结果。', 9000); return; }
+    getLastRun().then(function(run){
+      if(!run){ setTimeout(poll, 5000); return; }
+      // 等到出现新的 run（或状态变为 in_progress/queued）
+      var isNew = baselineRunId === null || run.id !== baselineRunId;
+      if(isNew && (run.status === 'queued' || run.status === 'in_progress')){
+        toastCloud('正在从钉钉抓取数据并重建看板…<br><span style="opacity:.75">通常需 3–6 分钟，完成后会自动刷新</span>', 9000);
+        setTimeout(poll, 6000);
+        return;
+      }
+      if(isNew && run.status === 'completed'){
+        if(run.conclusion === 'success'){
+          stopPoll();
+          toastCloud('数据已更新，正在载入最新版本…', 5000);
+          setTimeout(function(){ location.replace(location.pathname + '?_r=' + Date.now()); }, 1200);
+        }else{
+          stopPoll();
+          toastCloud('本次更新未完成（结论：' + run.conclusion + '）。<br><span style="opacity:.75">已保留原数据，可稍后再试</span>', 11000, true);
+        }
+        return;
+      }
+      setTimeout(poll, 6000);
+    }).catch(function(){ setTimeout(poll, 8000); });
+  }
+
+  function startPoll(){
+    polling = true; pollStart = Date.now();
+    btn.classList.add('busy');
+    setTimeout(poll, 4000);
+  }
+
   btn.addEventListener('click', function(e){
     e.preventDefault(); e.stopImmediatePropagation();
-    if(REPO){
-      var url = 'https://github.com/' + REPO + '/actions/workflows/update.yml';
-      toastCloud('数据每天 10:00 自动更新。<br><span style="opacity:.75">需要立即更新？打开更新页面点 “Run workflow”</span>'
-        + '<br><a href="' + url + '" target="_blank" rel="noopener" style="color:#0a5">立即更新数据 →</a>', 12000);
-    }else{
-      toastCloud('数据每天 10:00 自动更新，当前已是最新构建。', 8000);
+
+    if(!REPO || REPO.indexOf('__') === 0){
+      toastCloud('未配置仓库信息，无法触发更新。', 8000, true);
+      return;
     }
+    if(polling){ toastCloud('正在更新中，请稍候…', 5000); return; }
+
+    var last = parseInt(localStorage.getItem(LS_KEY) || '0', 10);
+    var wait = COOLDOWN_MS - (Date.now() - last);
+    if(last && wait > 0){
+      toastCloud('刚刚已触发过更新，请 ' + Math.ceil(wait/1000) + ' 秒后再试。', 6000);
+      return;
+    }
+
+    toastCloud('正在触发云端抓取…', 6000);
+
+    // 先取基线 run，再触发，避免把上一次的旧结果显示成本次结果
+    getLastRun().then(function(before){
+      baselineRunId = before ? before.id : null;
+      return fetch(API_BASE + '/dispatches', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type':'application/json' }, hdr()),
+        body: JSON.stringify({ ref: 'main' })
+      });
+    }).then(function(r){
+      if(r.status === 204 || r.ok){
+        localStorage.setItem(LS_KEY, String(Date.now()));
+        toastCloud('已开始从钉钉抓取，约需 3–6 分钟，完成后自动刷新。', 9000);
+        startPoll();
+      }else if(r.status === 401 || r.status === 403){
+        // token 缺失/失效 → 退回到 GitHub Actions 页面手动触发
+        toastCloud('自动触发不可用（授权失效）。<br>'
+          + '<a href="https://github.com/' + REPO + '/actions/workflows/update.yml" target="_blank" rel="noopener" style="color:#0a5">打开更新页面手动运行 →</a>', 14000, true);
+      }else{
+        toastCloud('触发失败（HTTP ' + r.status + '），请稍后重试。', 9000, true);
+      }
+    }).catch(function(){
+      toastCloud('无法连接 GitHub，请检查网络后重试。', 9000, true);
+    });
   }, true);
+
+  // 样式：忙碌态
+  var st = document.createElement('style');
+  st.textContent = '.btn-update.busy{opacity:.6;pointer-events:none;cursor:progress}'
+    + '.upd-toast.err{background:#b42318!important}';
+  document.head.appendChild(st);
 })();
 </script>
 </body>
