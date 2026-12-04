@@ -99,3 +99,39 @@ jobs:
           git commit -m "发布看板 $BuildVer" || echo "无变化，跳过提交"
           git push -f origin gh-pages-new:gh-pages
           echo "已发布版本 $BuildVer 到 gh-pages"
+
+      # 【关键】OAuth refresh token 每次使用后会轮换，若不回写，下次运行即失效。
+      # 用法：把 dwn 最新认证包加密后覆盖 Secret DWS_AUTH_B64。
+      - name: 回写刷新后的钉钉认证包
+        if: always()
+        env:
+          WRITER_PAT: ${{ secrets.SECRET_WRITER_PAT }}
+          DWS_CONFIG_DIR: ${{ github.workspace }}/.dws-data
+        run: |
+          if [ -z "$WRITER_PAT" ]; then
+            echo "::warning::缺少 SECRET_WRITER_PAT，跳过认证包回写（下次运行可能因 token 轮换而失败）"
+            exit 0
+          fi
+          AUTH_B64=$(node node_modules/dingtalk-workspace-cli/bin/dws.js auth export --base64 2>/dev/null | tr -d '\n\r ')
+          if [ -z "$AUTH_B64" ]; then
+            echo "::warning::认证包导出为空，跳过回写"
+            exit 0
+          fi
+          python -m pip install --quiet pynacl
+          AUTH_B64="$AUTH_B64" WRITER_PAT="$WRITER_PAT" python - <<'PYEOF'
+          import json, os, base64, urllib.request
+          from nacl import public
+          tok = os.environ['WRITER_PAT']
+          val = os.environ['AUTH_B64']
+          api = 'https://api.github.com/repos/zhaoshqyy666/-/actions/secrets'
+          hdr = {'Authorization': 'token ' + tok, 'Accept': 'application/vnd.github+json'}
+          req = urllib.request.Request(api + '/public-key', headers=hdr)
+          pk = json.load(urllib.request.urlopen(req, timeout=20))
+          key = base64.b64decode(pk['key'])
+          enc = public.SealedBox(public.PublicKey(key)).encrypt(val.encode())
+          body = json.dumps({'encrypted_value': base64.b64encode(enc).decode(), 'key_id': pk['key_id']}).encode()
+          r = urllib.request.Request(api + '/DWS_AUTH_B64', data=body, method='PUT',
+              headers={**hdr, 'Content-Type': 'application/json'})
+          with urllib.request.urlopen(r, timeout=25) as resp:
+              print('认证包已回写 Secret, HTTP', resp.status, 'len=', len(val))
+          PYEOF
