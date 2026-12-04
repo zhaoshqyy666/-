@@ -1290,7 +1290,8 @@ def prov_channel_story(cur, ly, pname, prov_diff, nat_cur=None, nat_ly=None) -> 
     exited = main["base"] > 0 and main["cur"] <= 0
     if exited and nat is not None:
         if nat["cur"] <= 0:
-            s += "该渠道本期全国均无记录，属整体退出"
+            s += ("该渠道本期全国均无记录；本月渠道尚未录全，暂不判退出" if MONTH_PARTIAL
+                  else "该渠道本期全国均无记录，属整体退出")
         else:
             moved = [d for d in chan_by_prov(nat_cur, nat_ly or [], main["ch"])
                      if d["pv"] != pname and d["diff"] > 0][:2]
@@ -1422,6 +1423,11 @@ def diagnose(rows, ly_rows, k, attr, cut, year, months, chs, ows, provs) -> list
                 fact += (f"；最大缺口在 {esc(p0['name'])}（{fmt_wan_signed_f(p0['diff'])}"
                          + (f"，占缺口 {pc:.0f}%" if pc <= 100 else "，已超过总缺口，其余省份在补")
                          + "）")
+            # 月初看「差 405.7 万」很像落后，其实要先对时间进度才有意义（12-05 复核）
+            if k.get("paceM") is not None and k.get("rateM") is not None:
+                pp_ = (k["rateM"] - k["paceM"]) * 100
+                fact += (f"；时间进度 {fmt_pct(k['paceM'])}，"
+                         + ("与进度基本同步" if abs(pp_) < 3 else f"{'领先' if pp_ > 0 else '落后'}进度 {abs(pp_):.1f} 个百分点"))
             out.append({"level": "high", "kind": "gap",
                         "title": f"本月目标尚差 {fmt_wan(gap)}", "fact": fact, "anchor": "#sec4"})
 
@@ -1548,7 +1554,8 @@ def diagnose(rows, ly_rows, k, attr, cut, year, months, chs, ows, provs) -> list
                            if where else "")
                         + "，属区域性退出")
             else:
-                fact = f"去年同期 {fmt_wan(v)}，本期全国均无记录，属整体退出"
+                fact = f"去年同期 {fmt_wan(v)}，本期全国均无记录"
+                fact += ("；本月渠道尚未录全，暂不判退出" if MONTH_PARTIAL else "，属整体退出")
             out.append({"level": "mid", "kind": "supply",
                         "title": f"{esc(ch_name)} 本期无销售记录",
                         "fact": fact, "anchor": "#sec3"})

@@ -3336,7 +3336,8 @@ function provChannelStory(attr, name, provDiff, allProv){
   }
   var exited = main.base > 0 && main.cur <= 0;
   if(exited && nat){
-    if(nat.cur <= 0) s += '该渠道本期全国均无记录，属整体退出';
+    if(nat.cur <= 0) s += (PARTIAL ? '该渠道本期全国均无记录；本月渠道尚未录全，暂不判退出'
+      : '该渠道本期全国均无记录，属整体退出');
     else {
       var moved = [];
       for(pv in all){
@@ -4165,6 +4166,12 @@ function diagList(st){
         f1 += '；最大缺口在 ' + esc(p0.name) + '（' + fmtWanSignedF(p0.diff)
           + (pc <= 100 ? '，占缺口 ' + Math.round(pc) + '%' : '，已超过总缺口，其余省份在补') + '）';
       }
+      if(k.paceM !== null && k.paceM !== undefined){
+        var pp = (k.rateM - k.paceM) * 100;
+        f1 += '；时间进度 ' + fmtPct(k.paceM) + '，'
+          + (Math.abs(pp) < 3 ? '与进度基本同步'
+             : (pp > 0 ? '领先' : '落后') + '进度 ' + Math.abs(pp).toFixed(1) + ' 个百分点');
+      }
       out.push({level:'high', title:'本月目标尚差 ' + fmtWan(gap), fact:f1, anchor:'#sec4'});
     }
   }
@@ -4301,7 +4308,8 @@ function diagList(st){
         f8 = '去年同期 ' + fmtWan(lv2) + '，本期为 0；该渠道整体仍在卖（' + fmtWan(natV) + '）'
           + (wp ? '，集中在 ' + wp : '') + '，属区域性退出';
       }else{
-        f8 = '去年同期 ' + fmtWan(lv2) + '，本期全国均无记录，属整体退出';
+        f8 = '去年同期 ' + fmtWan(lv2) + '，本期全国均无记录'
+          + (PARTIAL ? '；本月渠道尚未录全，暂不判退出' : '，属整体退出');
       }
       out.push({level:'mid', title: esc(cn) + ' 本期无销售记录', fact:f8, anchor:'#sec3'});
     }
