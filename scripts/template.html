@@ -5267,6 +5267,7 @@ onDomReady(function(){
     if(!hit) return;
     var btn = hit;
     e.preventDefault(); e.stopImmediatePropagation();
+    updBar('已收到点击，正在检查云端状态…', 6000);
 
     if(!REPO || REPO.indexOf('__') === 0){
       toastCloud('未配置仓库信息，无法触发更新。', 8000, true);
@@ -5288,23 +5289,21 @@ onDomReady(function(){
         if(hh >= 9 && hh <= 20){ nextH = (k === 0 ? '现在这一轮' : (hh + ':00')); break; }
       }
       if(hBeij >= 21 || hBeij < 9){ nextH = '09:00'; }
-      /* 如果此刻正好有一轮自动抓取在跑（每小时一次），直接接进进度条，
-         这样「点一下」要么看到正在跑第几步，要么看到明确的「已是最新」。 */
+      /* 先把状态立刻显示出来（浏览器到 api.github.com 有时会卡住，不能让用户对着空白等），
+         再异步查是否正好有一轮自动抓取在跑：在跑就接进实时进度条。 */
+      function showStatus(){
+        updBar('数据已经是最新一版：<b>截至 ' + cut + '</b>，构建于 ' + built + '。'
+          + '<br><span style="opacity:.8">系统每小时自动抓取一次（09:00–20:00），下一次 <b>' + nextH + '</b>；'
+          + '源表当天没录完时不会出半截数据，所以页面日期可能落后一天，这是正常的。</span>', 16000);
+      }
+      showStatus();
       getLastRun().then(function(run){
         if(run && (run.status === 'queued' || run.status === 'in_progress')){
           baselineRunId = null;
-          updBar('正在自动抓取中，下面是实时进度…', 6000);
+          updBar('正在自动抓取中，下面是实时进度…', 8000);
           startPoll();
-          return;
         }
-        showStatus();
-      }).catch(showStatus);
-
-      function showStatus(){
-      updBar('数据已经是最新一版：<b>截至 ' + cut + '</b>，构建于 ' + built + '。'
-        + '<br><span style="opacity:.8">系统每小时自动抓取一次（09:00–20:00），下一次 <b>' + nextH + '</b>；'
-        + '源表当天没录完时不会出半截数据，所以页面日期可能落后一天，这是正常的。</span>', 16000);
-      }
+      }).catch(function(){});
       return;
     }
     if(polling){ toastCloud('正在更新中，请稍候…', 5000); return; }
