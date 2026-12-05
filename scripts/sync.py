@@ -286,6 +286,10 @@ ARTIFACT_STALE_MIN = int(os.environ.get("SYNC_ARTIFACT_STALE_MIN", "90") or 90)
 #   ② 截止日缺少近期的主力渠道（某渠道近期日均占比 ≥15%，当天却缺失/极少）
 DAY_ROW_RATIO = float(os.environ.get("SYNC_DAY_ROW_RATIO", "0.45") or 0.45)
 DOMINANT_CH_SHARE = float(os.environ.get("SYNC_DOMINANT_CH_SHARE", "0.15") or 0.15)
+# 渠道级断崖判据（2026-12-05 快乐猴事故）：上月主力渠道本月骤降为零时要求强制重导。
+CH_REG_MIN_SALES = float(os.environ.get("SYNC_CH_REG_MIN_SALES", "10000") or 10000)
+CH_REG_RATIO = float(os.environ.get("SYNC_CH_REG_RATIO", "0.05") or 0.05)
+CH_REG_AGE_MIN = float(os.environ.get("SYNC_CH_REG_AGE_MIN", "30") or 30)
 # 渠道列漏填回填（见 _fill_blank_channel）：窗口月数 + 主渠道占比下限
 CH_FILL_WINDOW = int(os.environ.get("SYNC_CH_FILL_WINDOW", "3") or 3)
 CH_FILL_MIN_SHARE = float(os.environ.get("SYNC_CH_FILL_MIN_SHARE", "0.9") or 0.9)
@@ -1154,6 +1158,58 @@ def partial_day_issue(rows: list[dict], cutoff: date) -> dict | None:
     }
 
 
+def channel_regression_issue(rows: list[dict], cutoff: date) -> dict | None:
+    """渠道级断崖判定：上月有稳定销售的渠道，本月至今骤降为零/接近零。
+
+    2026-12-05 快乐猴事故：11 月 41,826 元、12 月整月 0 行，看板却判 fresh 直接发布。
+    旧门禁只查「截止日行数中位数」，12 月每天仅 7–81 行（med<100 直接 return None），
+    既不查历史日、也不查渠道维度，导致整条渠道消失都发现不了。
+
+    判据：
+      - 基线 = 上月整月，各渠道销售额与行数；
+      - 当期 = 本月 1 日–截止日，各渠道销售额与行数；
+      - 主力渠道 = 上月销售额 ≥ CH_REG_MIN_SALES 且行数 ≥ 3；
+      - 断崖 = 当期销售额 < 上月 × CH_REG_RATIO（默认 5%）。
+    返回命中详情或 None。调用方据此触发强制重导；两份独立快照都断崖才判源表真没录。
+    """
+    ym = cutoff.strftime("%Y-%m")
+    if cutoff.month == 1:
+        prev_ym = f"{cutoff.year - 1}-12"
+    else:
+        prev_ym = f"{cutoff.year}-{cutoff.month - 1:02d}"
+    prev: dict[str, list[float]] = {}
+    cur: dict[str, list[float]] = {}
+    for r in rows:
+        rd = row_date(r)
+        if rd is None or rd > cutoff:
+            continue
+        ch = str(r.get("ch") or "") or "未知渠道"
+        sales = float(r.get("sales") or 0)
+        rym = str(r.get("ym") or "")
+        bucket = prev if rym == prev_ym else cur if rym == ym else None
+        if bucket is None:
+            continue
+        v = bucket.setdefault(ch, [0.0, 0.0])
+        v[0] += sales
+        v[1] += 1
+    dropped = []
+    for ch, (ps, pc) in prev.items():
+        if ps < CH_REG_MIN_SALES or pc < 3:
+            continue
+        cs = cur.get(ch, [0.0, 0.0])[0]
+        if cs < ps * CH_REG_RATIO:
+            dropped.append({"ch": ch, "prev_sales": round(ps, 2),
+                            "cur_sales": round(cs, 2)})
+    if not dropped:
+        return None
+    dropped.sort(key=lambda x: -x["prev_sales"])
+    return {"cutoff": cutoff.isoformat(), "prev_ym": prev_ym, "cur_ym": ym,
+            "dropped": dropped[:8],
+            "reason": "主力渠道断崖：" + "、".join(
+                f"{d['ch']} {d['prev_sales']:,.0f}→{d['cur_sales']:,.0f}元"
+                for d in dropped[:3])}
+
+
 def _parse_ts(v) -> datetime | None:
     """解析状态里记录的时间字符串（'%Y-%m-%d %H:%M:%S'）。"""
     if not v:
@@ -1196,10 +1252,13 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
         md = source_max_date(rows, cutoff)
         gaps = missing_days_in_month(rows, cutoff)
         part = partial_day_issue(rows, cutoff)
+        reg = channel_regression_issue(rows, cutoff)
+        if reg:
+            log(f"[{key}] 渠道级断崖：{reg['reason']}")
         chk = {"cutoff": cutoff.isoformat(),
                "max_date": md.isoformat() if md else None,
                "rows": len(rows), "refreshed": 0, "missing_days": gaps,
-               "partial_day": part}
+               "partial_day": part, "channel_regression": reg}
         first = True
         waited = 0.0
         budget = CONTENT_WAIT_BUDGET_SEC
@@ -1217,7 +1276,11 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
             return True
 
         while True:
-            need = (force_copy and first) or md is None or md < cutoff or bool(gaps) or bool(part)
+            # 渠道断崖只在「导出成品偏旧」时才强制重导：成品很新还断崖 = 源表真没录，
+            # 避免每月初主力渠道尚未录入就盲重导浪费 1-2 分钟（2026-12-05 教训）。
+            reg_stale = bool(reg) and (st.get("artifact_age_min") or 0) > CH_REG_AGE_MIN
+            need = (force_copy and first) or md is None or md < cutoff or bool(gaps) \
+                or bool(part) or reg_stale
             if not need:
                 chk.setdefault("verdict", "fresh")
                 break
@@ -1233,8 +1296,10 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                 reason = f"最新销售日 {md} 比截止日 {cutoff} 少 {(cutoff - md).days} 天"
             elif gaps:
                 reason = f"{cutoff:%Y-%m} 缺 {','.join(map(str, gaps))} 日整天记录"
-            else:
+            elif part:
                 reason = f"最后一天没抓全：{part['reason']}"
+            else:
+                reason = f"渠道级断崖（成品 {st.get('artifact_age_min')} 分钟前）：{reg['reason']}"
             log(f"[{key}] 内容门禁：{reason} → 复制新文档强制重导（第 {chk['refreshed'] + 1} 次）")
 
             before_md, before_gaps = md, list(gaps)
@@ -1274,15 +1339,17 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
             md2 = source_max_date(new_rows, cutoff)
             gaps2 = missing_days_in_month(new_rows, cutoff)
             part2 = partial_day_issue(new_rows, cutoff)
+            reg2 = channel_regression_issue(new_rows, cutoff)
             chk["refreshed"] += 1
             log(f"[{key}] 刷新后：最新销售日 {md2 or '—'}，{len(new_rows):,} 行"
                 f"（原 {len(rows):,} 行）"
                 + (f"；仍缺 {','.join(map(str, gaps2))} 日" if gaps2 else "")
-                + (f"；{part2['reason']}" if part2 else ""))
+                + (f"；{part2['reason']}" if part2 else "")
+                + (f"；{reg2['reason']}" if reg2 else ""))
 
             # 副本是在原快照之后复制的，内容不会更旧 → 直接采用，并同步状态留痕
-            before_part = part
-            rows, md, gaps, part = new_rows, md2, gaps2, part2
+            before_part, before_reg = part, reg
+            rows, md, gaps, part, reg = new_rows, md2, gaps2, part2, reg2
             st["refreshed_by_copy"] = True
             if job:
                 st["export_job_id"] = job
@@ -1298,9 +1365,14 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                 chk.setdefault("verdict", "refresh_empty")
                 break
 
+            def _reg_sig(x):
+                return tuple((d["ch"], d["prev_sales"], d["cur_sales"])
+                             for d in (x or {}).get("dropped", []))
+
             unchanged = (md2 == before_md and gaps2 == before_gaps
                          and (part2 or {}).get("rows") == (before_part or {}).get("rows")
-                         and (part2 or {}).get("missing_channels") == (before_part or {}).get("missing_channels"))
+                         and (part2 or {}).get("missing_channels") == (before_part or {}).get("missing_channels")
+                         and _reg_sig(reg2) == _reg_sig(before_reg))
             if unchanged:
                 # 最后一天依然没抓全：两份快照一致只说明「同一份物化状态」，
                 # 不能据此断言源表没录（2026-11-25 运营 09:14 已录入却抓不到）→ 判快照不可用
@@ -1331,6 +1403,16 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                     doc_mod = _parse_ts(st.get("doc_modify_time"))
                     art = _parse_ts(st.get("artifact_time"))
                     chk["doc_last_edit"] = st.get("doc_modify_time")
+                    # 2026-12-05 快乐猴事故：modifyTime 不随在线表格单元格编辑更新，
+                    # 「成品晚于 modifyTime」不能证明成品含全部改动。若同时命中渠道级断崖，
+                    # 两份快照都缺主力渠道 → 判导出通道卡住（旧物化），拒绝出板等缓存刷新。
+                    if reg2 and _reg_sig(reg2) == _reg_sig(before_reg):
+                        # 不阻断出板：真实业务归零（小象划归山东）与导出滞后都会命中断崖，
+                        # 无法自动区分；这里只告警留痕，靠「每次抓取都强制重导」抢新物化。
+                        chk.setdefault("verdict", "channel_regression_warn")
+                        log(f"[{key}] 两次快照都断崖（{reg2['reason']}）→ 已强制重导仍缺，"
+                            f"告警留痕但照常出板（modifyTime 对单元格编辑不敏感，不作证据）")
+                        break
                     if doc_mod and art and art >= doc_mod - timedelta(seconds=120):
                         chk.setdefault("verdict", "source_lag_confirmed")
                         log(f"[{key}] 成品 {art:%m-%d %H:%M:%S} 不早于源表最后编辑 "
@@ -1365,6 +1447,13 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                     + "），判定源表本身未录入，不是导出缓存问题")
                 break
 
+            # 渠道断崖未修复：即使最大日期到了、没有整天缺失，也不能判 fresh 放行。
+            # 快乐猴 12 月整月 0 元就是这种情况——旧逻辑在这里直接 refreshed_fresh 发布。
+            if reg2 and _reg_sig(reg2) == _reg_sig(before_reg):
+                chk.setdefault("verdict", "channel_regression_warn")
+                log(f"[{key}] 强制重导后渠道断崖仍在（{reg2['reason']}）→ 导出通道给的是旧物化，"
+                    f"告警留痕但照常出板")
+                break
             if md2 >= cutoff and not gaps2:
                 chk.setdefault("verdict", "refreshed_fresh")
                 break
@@ -1381,6 +1470,7 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
         chk["rows"] = len(rows)
         chk["missing_days"] = gaps
         chk["partial_day"] = part
+        chk["channel_regression"] = reg
         if part:
             chk["verdict_before_partial"] = chk.get("verdict")
             chk["verdict"] = "partial_day_unresolved"
@@ -1655,11 +1745,12 @@ def main() -> int:
         "artifact_time": db_status.get("artifact_time"),
         "artifact_age_min": db_status.get("artifact_age_min"),
         "doc_last_edit": db_status.get("doc_modify_time"),
+        "channel_regression": db_chk.get("channel_regression"),
     }
     # 只有「刷了还是拿不到 / 刷新失败」才算可疑；两份独立快照一致说明源表确实没录，不算抓取问题
     if db_chk.get("verdict") in ("lag_unverified", "refresh_failed", "refresh_read_failed",
                                  "refresh_empty", "source_lag_partial", "channel_frozen",
-                                 "partial_day_unresolved"):
+                                 "partial_day_unresolved", "channel_regression_warn"):
         content_watch["suspect"] = True
         content_watch["partial_day"] = db_chk.get("partial_day")
         content_watch["reason"] = (
