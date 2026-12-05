@@ -4662,8 +4662,7 @@ onDomReady(function(){
     RG_SEL = same ? '' : rg;
     refreshLabels();
     renderAll();
-  });
-  /* 键盘可达：责任人格子 Enter / 空格等价于点击（role=button 就必须响应这两个键） */
+  }, true);  /* 键盘可达：责任人格子 Enter / 空格等价于点击（role=button 就必须响应这两个键） */
   document.addEventListener('keydown', function(e){
     if(e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
     var t = e.target;
@@ -5261,6 +5260,8 @@ onDomReady(function(){
 
   /* 用事件委托绑在 document 上：版本检查那段脚本会整体替换按钮节点，
      直接绑在 btn 上的 addEventListener 会随旧节点一起失效（点了没反应就是这个原因）。 */
+  /* 关键：版本检查脚本在按钮上调用 e.stopPropagation()，冒泡阶段的委托永远收不到；
+     必须用捕获阶段（第三个参数 true），在按钮自己的监听器之前截住。 */
   document.addEventListener('click', function(e){
     var hit = (e.target && e.target.closest) ? e.target.closest('#btnUpdate') : null;
     if(!hit) return;
