@@ -5237,6 +5237,28 @@ onDomReady(function(){
     setTimeout(poll, 4000);
   }
 
+  /* 自建状态条：页面里原有的 #updToast 会被版本检查脚本重置，实测点了看不到反馈，
+     这里自己造一个 fixed 浮层，生命周期完全可控。 */
+  function updBar(html, ms){
+    var el = document.getElementById('updBarX');
+    if(!el){
+      el = document.createElement('div');
+      el.id = 'updBarX';
+      el.setAttribute('role', 'status');
+      el.style.cssText = 'position:fixed;right:22px;top:calc(var(--topbar-h,64px) + 10px);z-index:9999;'
+        + 'max-width:360px;background:#fff;border:1px solid #E7EBF2;border-radius:10px;'
+        + 'box-shadow:0 10px 30px rgba(16,24,40,.14);padding:12px 34px 12px 14px;'
+        + 'font-size:13px;line-height:1.65;color:#344054';
+      document.body.appendChild(el);
+    }
+    el.innerHTML = html
+      + '<button type="button" aria-label="关闭" style="position:absolute;right:8px;top:6px;border:0;'
+      + 'background:none;font-size:16px;line-height:1;color:#98A2B3;cursor:pointer;padding:2px 4px">×</button>';
+    el.querySelector('button').onclick = function(){ el.remove(); };
+    clearTimeout(window.__updBarT);
+    window.__updBarT = setTimeout(function(){ el.remove(); }, ms || 14000);
+  }
+
   /* 用事件委托绑在 document 上：版本检查那段脚本会整体替换按钮节点，
      直接绑在 btn 上的 addEventListener 会随旧节点一起失效（点了没反应就是这个原因）。 */
   document.addEventListener('click', function(e){
@@ -5270,7 +5292,7 @@ onDomReady(function(){
       getLastRun().then(function(run){
         if(run && (run.status === 'queued' || run.status === 'in_progress')){
           baselineRunId = null;
-          toastCloud('正在自动抓取中，下面是实时进度…', 6000);
+          updBar('正在自动抓取中，下面是实时进度…', 6000);
           startPoll();
           return;
         }
@@ -5278,7 +5300,7 @@ onDomReady(function(){
       }).catch(showStatus);
 
       function showStatus(){
-      toastCloud('数据已经是最新一版：<b>截至 ' + cut + '</b>，构建于 ' + built + '。'
+      updBar('数据已经是最新一版：<b>截至 ' + cut + '</b>，构建于 ' + built + '。'
         + '<br><span style="opacity:.8">系统每小时自动抓取一次（09:00–20:00），下一次 <b>' + nextH + '</b>；'
         + '源表当天没录完时不会出半截数据，所以页面日期可能落后一天，这是正常的。</span>', 16000);
       }
