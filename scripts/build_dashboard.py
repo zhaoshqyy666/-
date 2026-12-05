@@ -13,7 +13,7 @@ import json
 import math
 import sys
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -3462,8 +3462,11 @@ def main() -> int:
                   + ' 条提示</b><span class="fh">（点击展开）</span></summary>'
                   '<ul>' + "".join(f"<li>{t}</li>" for t in tips) + '</ul></details></div></div>')
 
-    # 构建版本号：线上页面靠它判断「有没有新数据」，变了就自动重载
-    build_id = datetime.now().strftime("%Y%m%d%H%M%S")
+    # 构建版本号：线上页面靠它判断「有没有新数据」，变了就自动重载。
+    # 必须按北京时间生成：Actions 运行机是 UTC，裸 datetime.now() 会让版本号
+    # 比页面顶部「数据更新」（generated_at，北京时间）早 8 小时——用户看到
+    # 「数据更新 16:02」却提示「新版本 09:07」，误以为时间戳错误。
+    build_id = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d%H%M%S")
 
     src_detail = "；".join(
         f"{s.get('name','')}（{per.get(s.get('key'), {}).get('rows', 0):,} 行）" for s in src_ok) or "—"
