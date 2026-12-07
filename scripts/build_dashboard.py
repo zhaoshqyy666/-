@@ -1214,8 +1214,16 @@ def attr_summary(attr, months, basis="yoy") -> list[str]:
         r = solo[0]
         nm_item = r["ups"][0][0]
         story = solo_item_story(attr, r["name"], nm_item, r["diff"], item_diff.get(nm_item, 0.0))
-        head = (f"增量集中：{esc(r['name'])} 的增量 {fmt_wan(r['diff'])} 中，"
-                f"{r['ups'][0][1] / r['diff'] * 100:.0f}% 由单一品项 {esc(nm_item)} 带来。")
+        _up = r["ups"][0][1]
+        # 单品增量超过本省净增（其余品项在跌）时，不能写「183% 由单一品项带来」——
+        # 超过 100% 的占比没有含义，会被读成算错。改成「净增 X 全部来自该单品，其余合计 -Y」。
+        if _up > r["diff"] * 1.0001:
+            head = (f"增量集中：{esc(r['name'])} 净增 {fmt_wan(r['diff'])}，全靠单一品项 "
+                    f"{esc(nm_item)} {fmt_wan_signed_f(_up)}，其余品项合计 "
+                    f"{fmt_wan_signed_f(r['diff'] - _up)}。")
+        else:
+            head = (f"增量集中：{esc(r['name'])} 的增量 {fmt_wan(r['diff'])} 中，"
+                    f"{_up / r['diff'] * 100:.0f}% 由单一品项 {esc(nm_item)} 带来。")
         out.insert(1, head + (story + "。" if story else ""))
     return out
 
@@ -3301,7 +3309,9 @@ def render_p3(rows, year, months, chs, ows, ch_color, cat_color, ly_rows=None, p
                             pm_rows=pm_rows, cut=cut)
     # 停售渠道的「同比」列填的是减少额而不是百分比：同一列两种单位，
     # 不点明会被当成「同比掉了 32.4%」
-    note = "停售渠道的「同比」列＝相比去年同期的减少额（万元），在售行为百分比"
+    # 本月渠道未录全时不能写「停售」，否则与 03 解读的「暂不判退出」自相矛盾
+    _gnt = "本期无数据渠道" if MONTH_PARTIAL else "停售渠道"
+    note = f"{_gnt}的「同比」列＝相比去年同期的减少额（万元），在售行为百分比"
     if chs:
         note += f"；渠道筛选不影响本图，已高亮所选 {len(chs)} 个渠道；品类图口径＝所选渠道"
     ca_scope = f"所选 {len(chs)} 个渠道" if chs else "全渠道"

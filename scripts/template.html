@@ -3497,11 +3497,15 @@ function attrLines(attr, basis){
   for(i=0;i<provs.length;i++){
     var r = provs[i];
     if(r.diff > 0 && r.ups.length && r.ups[0][1]/r.diff >= 0.6){
-      var nmIt = r.ups[0][0], idf = itemDiff[nmIt] || 0;
+      var nmIt = r.ups[0][0], idf = itemDiff[nmIt] || 0, upv = r.ups[0][1];
       var story = soloItemStory(attr, r.name, nmIt, idf);
-      out.splice(1, 0, '增量集中：'+esc(r.name)+' 的增量 '+fmtWan(r.diff)+' 中，'
-        + Math.round(r.ups[0][1]/r.diff*100) + '% 由单一品项 '+esc(nmIt)+' 带来'
-        + (story ? '。'+story+'。' : '。'));
+      /* 单品增量超过本省净增时占比会 >100%，写成「183% 由单一品项带来」等于算错，改述为「全靠/其余合计」 */
+      var head = upv > r.diff * 1.0001
+        ? '增量集中：'+esc(r.name)+' 净增 '+fmtWan(r.diff)+'，全靠单一品项 '+esc(nmIt)+' '+fmtWanSignedF(upv)
+          +'，其余品项合计 '+fmtWanSignedF(r.diff - upv)
+        : '增量集中：'+esc(r.name)+' 的增量 '+fmtWan(r.diff)+' 中，'
+          + Math.round(upv/r.diff*100) + '% 由单一品项 '+esc(nmIt)+' 带来';
+      out.splice(1, 0, head + (story ? '。'+story+'。' : '。'));
       break;
     }
   }
@@ -3862,7 +3866,7 @@ function renderP3(st){
   var left  = dimTable(st, 'ch', {ignoreCh:true, highlight:st.chs, withGone:true});
   var right = dimTable(st, 'ca', {});
   /* 停售渠道的「同比」列填的是减少额而不是百分比：同一列两种单位，不点明会被读成「同比掉了 32.4%」 */
-  var note = '停售渠道的「同比」列＝相比去年同期的减少额（万元），在售行为百分比'
+  var note = (PARTIAL?'本期无数据渠道':'停售渠道')+'的「同比」列＝相比去年同期的减少额（万元），在售行为百分比'
     + (st.chs.length ? '；渠道筛选不影响本图，已高亮所选 '+st.chs.length+' 个渠道；品类图口径＝所选渠道' : '');
   var caScope = st.chs.length ? '所选 '+st.chs.length+' 个渠道' : '全渠道';
   var h = sumBox(s3Lines(left, left.total, right, right.total), '渠道与品类解读');
