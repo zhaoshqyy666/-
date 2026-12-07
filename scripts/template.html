@@ -5289,7 +5289,7 @@ onDomReady(function(){
           runSteps(run.id, function(sp){
             var why = (sp && sp.failed) ? ('卡在「' + esc(sp.failed) + '」') : ('结论：' + run.conclusion);
             toastCloud('本次更新未完成：' + why
-              + '。<br><span style="opacity:.75">已保留上一版数据；源表没录完时，12:00 / 14:00 / 17:00 会自动重试</span>', 16000, true);
+              + '。<br><span style="opacity:.75">已保留上一版数据；源表没录完时，09:18–20:48 每半小时会自动重试（当前排程）</span>', 16000, true);
           });
         }
         return;
