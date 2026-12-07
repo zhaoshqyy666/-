@@ -5371,47 +5371,114 @@ onDomReady(function(){
       .catch(function(){ cb(null); });
   }
 
+  /* 步骤名 → 业务语言：GitHub 的 step 名偏工程（「安装钉钉 CLI」），
+     用户关心的是「在下载源表还是在生成页面」。 */
+  var STEP_TEXT = {
+    '抓取源数据（含内容门禁）': '从钉钉导出源表并校验（源表没录完时会在这一步等补录）',
+    '重建看板': '生成看板页面',
+    '安装钉钉 CLI (dws)': '准备钉钉命令行环境',
+    '安装 Python 依赖': '准备运行环境',
+    '恢复钉钉授权': '恢复钉钉登录',
+    '口径体检（加总自洽性）': '核对数字一致性',
+    '发布到 gh-pages 分支': '发布到线上',
+    '回写刷新后的钉钉认证包': '更新登录凭据',
+    '加密发布产物（口令解锁，可选）': '加密发布产物',
+    '缓存依赖（pip / dws）': '检查依赖缓存'
+  };
+  function stepText(n){ return STEP_TEXT[n] || n; }
+
+  /* 进度统一从 steps 数组算，代理与直连两条路径共用 */
+  function progFromSteps(steps){
+    var done = 0, cur = null, failed = null;
+    for(var i = 0; i < steps.length; i++){
+      var s = steps[i];
+      if(s.conclusion === 'failure') failed = s.name;
+      if(s.status === 'completed') done++;
+      else if(!cur) cur = s;
+    }
+    return { done: done, total: steps.length, cur: cur, failed: failed };
+  }
+
+  /* 代理查状态：带服务端令牌（5000 次/小时），页面直连匿名只有 60 次/小时，
+     一次抓取的进度轮询就能把额度打光，所以优先走代理。 */
+  function proxyStatus(rid){
+    return fetch(PROXY, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'status', runId: rid || null })
+    }).then(function(r){ return r.json(); });
+  }
+
+  var curRunId = null;
+
   function poll(){
     if(!polling) return;
     if(Date.now() - pollStart > 8*60*1000){ stopPoll(); toastCloud('抓取耗时较长，可稍后刷新页面查看结果。', 9000); return; }
-    getLastRun().then(function(run){
-      if(!run){ setTimeout(poll, 5000); return; }
-      // 等到出现新的 run（或状态变为 in_progress/queued）
-      var isNew = baselineRunId === null || run.id !== baselineRunId;
-      if(isNew && (run.status === 'queued' || run.status === 'in_progress')){
-        var elapsed = fmtDur(Date.now() - pollStart);
-        if(run.status === 'queued'){
-          toastCloud('已提交，等待云端排队…<br><span style="opacity:.75">已用 ' + elapsed + '</span>', 12000);
-          setTimeout(poll, 5000);
+    var viaProxy = !!(PROXY && PROXY.indexOf('http') === 0);
+    var task = viaProxy
+      ? proxyStatus(curRunId).then(function(res){ return { run: res && res.run, steps: res && res.steps }; })
+      : getLastRun().then(function(run){ return { run: run, steps: null }; });
+    task.then(function(res){
+      var run = res.run;
+      if(!run){ setTimeout(poll, viaProxy ? 2500 : 5000); return; }
+
+      /* 还没锁定本次 run：一直等到出现「不同于基线」的新记录 */
+      if(!curRunId){
+        if(baselineRunId !== null && run.id === baselineRunId){
+          setTimeout(poll, viaProxy ? 2500 : 5000);
           return;
         }
-        runSteps(run.id, function(sp){
-          var line = '正在抓取钉钉源数据…';
-          if(sp && sp.cur) line = '第 <b>' + sp.done + '/' + sp.total + '</b> 步 · ' + esc(sp.cur.name);
-          else if(sp) line = '第 <b>' + sp.done + '/' + sp.total + '</b> 步';
-          toastCloud(line + '<br><span style="opacity:.75">已用 ' + fmtDur(Date.now() - pollStart)
-            + '，完成后自动刷新</span>', 15000);
-          setTimeout(poll, 7000);
-        });
+        curRunId = run.id;
+      }
+
+      if(run.status === 'queued'){
+        toastCloud('已提交，等待云端排队…<br><span style="opacity:.75">已用 '
+          + fmtDur(Date.now() - pollStart) + '</span>', 6000);
+        setTimeout(poll, viaProxy ? 2500 : 4000);
         return;
       }
-      if(isNew && run.status === 'completed'){
+
+      if(run.status === 'in_progress'){
+        var render = function(sp){
+          var line = '正在抓取钉钉源数据…';
+          if(sp && sp.cur){
+            line = '第 <b>' + sp.done + '/' + sp.total + '</b> 步 · ' + esc(stepText(sp.cur.name));
+            /* 源表没录完时，这一步会原地等补录：给出预期，别让人以为卡死 */
+            if(sp.cur.name.indexOf('抓取源数据') === 0
+               && Date.now() - pollStart > 60000){
+              line += '<br><span style="opacity:.75">正在等源表补录（最多再等约 1–2 分钟）</span>';
+            }
+          } else if(sp){
+            line = '第 <b>' + sp.done + '/' + sp.total + '</b> 步';
+          }
+          toastCloud(line + '<br><span style="opacity:.75">已用 ' + fmtDur(Date.now() - pollStart)
+            + '，完成后自动刷新</span>', 6000);
+        };
+        if(res.steps && res.steps.length){ render(progFromSteps(res.steps)); setTimeout(poll, 2500); }
+        else { runSteps(run.id, function(sp){ render(sp); setTimeout(poll, 2500); }); }
+        return;
+      }
+
+      if(run.status === 'completed'){
         if(run.conclusion === 'success'){
           stopPoll();
           toastCloud('数据已更新，正在载入最新版本…', 5000);
           setTimeout(function(){ location.replace(location.pathname + '?_r=' + Date.now()); }, 1200);
         }else{
           stopPoll();
-          runSteps(run.id, function(sp){
-            var why = (sp && sp.failed) ? ('卡在「' + esc(sp.failed) + '」') : ('结论：' + run.conclusion);
-            toastCloud('本次更新未完成：' + why
-              + '。<br><span style="opacity:.75">已保留上一版数据；源表没录完时，09:18–20:48 每半小时会自动重试（当前排程）</span>', 16000, true);
-          });
+          var steps2 = res.steps || [];
+          var failedStep = null;
+          for(var k = 0; k < steps2.length; k++){ if(steps2[k].conclusion === 'failure') failedStep = steps2[k].name; }
+          var why = failedStep ? ('卡在「' + esc(stepText(failedStep)) + '」') : ('结论：' + run.conclusion);
+          /* 源表没录完是最常见原因：给明确结论，别让人以为是系统坏了 */
+          toastCloud('本次更新未完成：' + why
+            + '。<br><span style="opacity:.75">已保留上一版数据不动；多半是源表当天还没录完（门禁会拒绝发布半截数据），'
+            + '系统每半小时会自动重试。</span>', 18000, true);
         }
         return;
       }
-      setTimeout(poll, 6000);
-    }).catch(function(){ setTimeout(poll, 8000); });
+      setTimeout(poll, viaProxy ? 2500 : 6000);
+    }).catch(function(){ setTimeout(poll, viaProxy ? 3000 : 8000); });
   }
 
   function startPoll(){
@@ -5470,15 +5537,24 @@ onDomReady(function(){
         toastCloud('刚刚已触发过更新，请 ' + Math.ceil(wq/1000) + ' 秒后再试。', 6000);
         return;
       }
-      toastCloud('正在通知云端抓取…', 6000);
-      fetch(PROXY, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:'{}' })
+      toastCloud('正在通知云端抓取…', 4000);
+      /* 先记基线（上一次的 run），再触发：否则第一轮轮询可能把上一轮的结果当成这一次。
+         走代理查基线，避免页面直连匿名 API 消耗 60/小时的额度。 */
+      proxyStatus(null).then(function(r){ return (r && r.run) ? r.run.id : null; })
+        .catch(function(){ return null; })
+        .then(function(beforeId){
+          baselineRunId = beforeId;
+          return fetch(PROXY, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:'{}' });
+        })
         .then(function(r){
           return r.json().catch(function(){ return {}; }).then(function(j){ return { ok:r.ok, j:j || {} }; });
         })
         .then(function(res){
           if(res.ok && res.j.ok){
             localStorage.setItem(LS_KEY, String(Date.now()));
-            toastCloud('已开始从钉钉抓取，约需 3–6 分钟，完成后会自动提示刷新。', 9000);
+            /* 代理已经拿回本次 runId 时直接锁定它，轮询不必再猜哪条是新的 */
+            curRunId = res.j.runId || null;
+            toastCloud('已开始从钉钉抓取，通常 1–3 分钟；源表当天没录完会更久，完成后自动刷新。', 8000);
             startPoll();
           }else{ throw new Error(res.j.error || ('HTTP ' + (res.j.status || '?'))); }
         })

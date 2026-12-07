@@ -44,15 +44,59 @@ exports.handler = async (event) => {
   }
   if (!TOKEN) return reply(500, { ok: false, error: 'GH_TOKEN not configured' });
 
+  const auth = {
+    Authorization: `token ${TOKEN}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'dash-trigger-proxy',
+  };
+
+  // ---- 状态查询：前端每 2–3 秒轮询一次 ----
+  // 为什么要走代理：页面直连 api.github.com 是「匿名调用」，额度只有 60 次/小时，
+  // 一次抓取的进度轮询就能把额度打光（表现为进度条卡住、甚至整页 API 全挂）。
+  // 代理带令牌是 5000 次/小时，且顺带受 Origin 白名单保护。
+  let payload = {};
+  try { payload = JSON.parse(event.body || '{}'); } catch (e) { payload = {}; }
+  if (payload.action === 'status') {
+    const rid = payload.runId ? Number(payload.runId) : null;
+    let run = null;
+    if (rid) {
+      const rr = await fetch(`https://api.github.com/repos/${REPO}/actions/runs/${rid}`, { headers: auth });
+      if (rr.ok) run = await rr.json();
+    } else {
+      const lr = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?per_page=1`, { headers: auth });
+      if (lr.ok) {
+        const j = await lr.json();
+        run = (j.workflow_runs && j.workflow_runs[0]) || null;
+      }
+    }
+    if (!run) return reply(200, { ok: true, run: null });
+    let steps = [];
+    try {
+      const jr = await fetch(`https://api.github.com/repos/${REPO}/actions/runs/${run.id}/jobs`, { headers: auth });
+      if (jr.ok) {
+        const jd = await jr.json();
+        for (const job of jd.jobs || []) {
+          for (const s of job.steps || []) {
+            if (s.status !== 'queued') steps.push({ name: s.name, status: s.status, conclusion: s.conclusion });
+          }
+        }
+      }
+    } catch (e) { /* 进度拿不到不影响主流程 */ }
+    return reply(200, {
+      ok: true,
+      run: {
+        id: run.id, status: run.status, conclusion: run.conclusion,
+        createdAt: run.created_at, updatedAt: run.updated_at,
+        event: run.event, htmlUrl: run.html_url,
+      },
+      steps,
+    });
+  }
+
   const api = `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`;
   const r = await fetch(api, {
     method: 'POST',
-    headers: {
-      Authorization: `token ${TOKEN}`,
-      Accept: 'application/vnd.github+json',
-      'Content-Type': 'application/json',
-      'User-Agent': 'dash-trigger-proxy',
-    },
+    headers: { ...auth, 'Content-Type': 'application/json' },
     body: JSON.stringify({ ref: 'main' }),
   });
 

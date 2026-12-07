@@ -36,6 +36,16 @@ jobs:
         with:
           ref: main
 
+      # 依赖缓存：pip 与 dws 的 node_modules 每轮都要重装（实测 pip 3–5s、npm 3–8s）。
+      # 缓存命中后这两步基本是 0–1 秒，且不影响正确性（key 里带 dws 版本号）。
+      - name: 缓存依赖（pip / dws）
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            node_modules
+          key: deps-${{ runner.os }}-dws-1.0.71-v1
+
       - name: 安装 Python 依赖
         run: |
           python -m pip install --upgrade pip
@@ -101,23 +111,29 @@ jobs:
           printf '%s' "$TARGETS_B64" | base64 -d > config/targets.csv
           echo "目标行数=$(wc -l < config/targets.csv)"
 
-      - name: 抓取并重建看板
+      # 抓取与构建拆成两步：前端进度条按 step 显示，拆开后能一眼看出
+      # 「卡在等源表补录」还是「卡在生成看板」，也不会让第 7 步长时间不动。
+      - name: 抓取源数据（含内容门禁）
         env:
           DWS_EXE: ${{ github.workspace }}/node_modules/.bin/dws
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: '1'
           SYNC_CUTOFF_DATE: ${{ inputs.cutoff }}
+          # 手动点按钮时用户是在等的：源表还没录完就快速失败，让他 1 分钟内得到答复，
+          # 由下一轮 cron（每半小时）去补，而不是硬等 7 分钟再失败。
+          SYNC_PARTIAL_WAIT_BUDGET_SEC: ${{ github.event_name == 'workflow_dispatch' && '120' || '420' }}
+          SYNC_CONTENT_WAIT_BUDGET_SEC: ${{ github.event_name == 'workflow_dispatch' && '120' || '180' }}
+          SYNC_CONTENT_RETRIES: ${{ github.event_name == 'workflow_dispatch' && '2' || '3' }}
         run: |
           mkdir -p data logs output
-          set +e
           python scripts/sync.py
-          SYNC_RC=$?
-          set -e
-          if [ "$SYNC_RC" -ne 0 ]; then
-            echo "::error::抓取未通过门禁（exit=$SYNC_RC），保留上一版看板，不发布"
-            exit "$SYNC_RC"
-          fi
-          python scripts/build_dashboard.py
+
+      - name: 重建看板
+        if: success()
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: '1'
+        run: python scripts/build_dashboard.py
 
       # 口径体检：销售额/同比/达成率的加总与页面显示必须自洽，改完计算逻辑必跑
       - name: 口径体检（加总自洽性）
