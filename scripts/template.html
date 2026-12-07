@@ -1810,7 +1810,9 @@ function priceBand(st){
   function dist(y){
     var bucket = {}, vol = {}, tot = 0;
     for(var j=0;j<PBANDS.length;j++){ bucket[PBANDS[j][2]] = 0; vol[PBANDS[j][2]] = 0; }
-    var rs = filterRows(y, st.chs, st.ows, st.provs);
+    /* 去年必须读 ROWS_LY（已按「同期日」切片）。读 ROWS 会拿到去年整月，
+       于是「6 天 vs 整月」得出 5–8 元 +17.6pt，而预渲染是 +21.5pt，两端口径打架。 */
+    var rs = filterRows(y, st.chs, st.ows, st.provs, String(y) !== String(st.year));
     for(var a=0;a<rs.length;a++){
       var r = rs[a];
       if(!sel[+r.ym.slice(5,7)] || !(r.v > 0) || !(r.s > 0)) continue;
@@ -1894,17 +1896,17 @@ function targetByOwner(year, months, chs){
    本期无记录（去年 18.6 万 → 0），只报百分比不报原因就是把渠道问题算到人头上。
    与 build_dashboard.owner_zero_channel 同口径。 */
 function ownerZeroChannel(st){
+  /* 月份集合必须用「月份数字」做键：下面查的是 +r.ym.slice(5,7)，
+     用 ymKey() 生成「2026-12」这种字符串会永远查不到（首版就是这么空的） */
   var curSet = {}, lastSet = {};
-  monthsOf(st).forEach(function(m){
-    curSet[ymKey(+st.year, m)] = 1;
-    lastSet[ymKey(+st.year - 1, m)] = 1;
-  });
+  monthsOf(st).forEach(function(m){ curSet[m] = 1; lastSet[m] = 1; });
   var cur = Object.create(null), last = Object.create(null);
   function bump(map, ow, ch, v){
     var k = ow + '\u0001' + ch;
     map[k] = (map[k] || 0) + v;
   }
-  var cr = filterRows(st.year, st.chs, [], st.provs, true);
+  /* 注意 filterRows 第 5 个参数是 useLy，不是 ignoreCh：本期必须读 ROWS，去年才带 true 读 ROWS_LY */
+  var cr = filterRows(st.year, st.chs, [], st.provs);
   for(var i=0;i<cr.length;i++){
     if(curSet[+cr[i].ym.slice(5,7)]) bump(cur, cr[i].ow, cr[i].ch, cr[i].s);
   }
@@ -4320,7 +4322,7 @@ function diagList(st){
       /* 当月只录到第 N 天时「距整月目标还差 365.5 万」不可执行，改看「较进度目标差多少」 */
       var f1 = (k.gapMPace !== null && k.gapMPace !== undefined)
         ? ('达成 ' + fmtPct(k.rateM) + '（整月目标 ' + fmtWan(k.tgtM) + '）；按时间进度折算的进度目标 '
-           + fmtWan(k.tgtMPace) + '，' + (k.gapMPace <= 0 ? '超额 ' : '尚差 ') + fmtWan(Math.abs(k.gapMPace)))
+           + fmtWan(k.tgtMPace) + '，' + (k.gapMPace >= 0 ? '超额 ' : '尚差 ') + fmtWan(Math.abs(k.gapMPace)))
         : ('达成 ' + fmtPct(k.rateM) + '，距目标还差 ' + fmtWan(gap));
       if(dn0.length){
         var p0 = dn0[0], downTotal = 0;
@@ -4336,7 +4338,7 @@ function diagList(st){
              : (pp > 0 ? '领先' : '落后') + '进度 ' + Math.abs(pp).toFixed(1) + ' 个百分点');
       }
       out.push({level:'high',
-        title: (k.gapMPace !== null && k.gapMPace !== undefined && k.gapMPace > 0)
+        title: (k.gapMPace !== null && k.gapMPace !== undefined && k.gapMPace < 0)
           ? ('较进度目标尚差 ' + fmtWan(Math.abs(k.gapMPace)))
           : ('本月目标尚差 ' + fmtWan(gap)),
         fact:f1, anchor:'#sec4'});
