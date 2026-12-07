@@ -996,7 +996,8 @@
     </div>
     <button class="btn-print" id="btnPrint" type="button"
             data-tip="按当前筛选导出 PDF：A3 横向，表格全部展开，不截断">导出 PDF</button>
-    <button class="btn-update" id="btnUpdate" type="button" title="检查线上是否有新版本">
+    <button class="btn-update" id="btnUpdate" type="button" title="检查线上是否有新版本"
+            onclick="window.__dashTriggerClick&&window.__dashTriggerClick(event)">
       <span class="upd-ico" aria-hidden="true">⟳</span><span class="upd-txt">检查更新</span>
     </button>
     <div class="meta-line" id="metaLine">__META_LINE__</div>
@@ -5287,8 +5288,12 @@ onDomReady(function(){
   /* 直接绑在按钮自身：document 捕获阶段的委托在部分浏览器/扩展环境下会被更早的
      stopImmediatePropagation 截断（实测点了无反馈）。按钮上的监听器不受传播被阻断影响，
      且能与「检查版本」监听共存——对方用的是 stopPropagation，不会拦同元素的其他监听器。 */
-  btn.addEventListener('click', function(e){
-    e.preventDefault();
+  var _lastClick = 0;
+  function onTriggerClick(e){
+    var _now = Date.now();
+    if(_now - _lastClick < 800){ return; }   /* onclick 与 addEventListener 双通道，防重复 */
+    _lastClick = _now;
+    if(e && e.preventDefault){ e.preventDefault(); }
     updBar('已收到点击，正在检查云端状态…', 6000);
 
     if(!REPO || REPO.indexOf('__') === 0){
@@ -5396,7 +5401,12 @@ onDomReady(function(){
     }).catch(function(){
       toastCloud('无法连接 GitHub，请检查网络后重试。', 9000, true);
     });
-  }, true);
+  }
+  /* 双通道绑定：按钮 onclick 属性兜底 + 事件监听。任一生效即可触发，
+     避免某个环境下监听被拦截后「点了没反应」。 */
+  window.__dashTriggerClick = onTriggerClick;
+  if(btn){ btn.addEventListener('click', onTriggerClick); }
+  document.documentElement.setAttribute('data-dash-trigger', '1');
 
   // 样式：忙碌态
   var st = document.createElement('style');
