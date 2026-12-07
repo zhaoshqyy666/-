@@ -813,6 +813,7 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
             break
     if idx is None:
         raise RuntimeError(f"{src['file']} 未找到表头（需含 渠道/月份/销售额）")
+    prov_fallback = False
     if "prov" not in idx:
         # 表头少了「省份」时把实际表头打出来，省得靠猜：是改名了还是整列被删
         log(f"[{src.get('key', '?')}] ⚠ 未匹配「省份」列，表头实际为："
@@ -820,11 +821,15 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
         # 位置兜底：源表结构固定为 … 负责人 | 省份 | 仓组 …
         # 2026-12-05 实测就是「省份」这格表头文字被清空（数据还在），
         # 不改源表也能救回来；数据若也空了，列检查会继续报 100% 未标注。
+        # 但兜底是「应急」不是「常态」：必须在页面留痕并开 Issue，
+        # 否则下次源表插/删一列就会静默错位，省份与区域结论全错而无告警。
         if "owner" in idx and "wh" in idx and idx["wh"] == idx["owner"] + 2:
             cand = idx["owner"] + 1
             if cand < len(names) and not names[cand]:
                 idx["prov"] = cand
-                log(f"[{src.get('key', '?')}] 表头「省份」为空，已按位置（负责人后一列）取用")
+                prov_fallback = True
+                log(f"[{src.get('key', '?')}] 表头「省份」为空，已按位置（负责人后一列）取用"
+                    "（应急兜底，请尽快恢复源表表头）")
 
     rows: list[dict] = []
     skipped = 0
@@ -871,7 +876,8 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
 
     filled = _fill_blank_channel(rows, blank_ch, ch_src)
     return rows, {"rows": len(rows), "skipped": skipped, "sheet": sheet_name,
-                  "ch_filled": filled, "has_prov": "prov" in idx}
+                  "ch_filled": filled, "has_prov": "prov" in idx,
+                  "prov_fallback": prov_fallback}
 
 
 def merge_by_priority(loaded: list[tuple[dict, list[dict]]]) -> tuple[list[dict], dict]:
@@ -1165,11 +1171,13 @@ def channel_regression_issue(rows: list[dict], cutoff: date) -> dict | None:
     旧门禁只查「截止日行数中位数」，12 月每天仅 7–81 行（med<100 直接 return None），
     既不查历史日、也不查渠道维度，导致整条渠道消失都发现不了。
 
-    判据：
-      - 基线 = 上月整月，各渠道销售额与行数；
+    判据（2026-12-07 改为同期基线）：
+      - 基线 = 上月 1 日–同一日（与当期天数对齐），各渠道销售额与行数；
+        旧实现用「上月整月」比「本月前 N 天」，月初必然把正常节奏判成断崖
+        （12 月 6 日：闪购 201,612→4,060 即被误报），白跑一次强制重导；
       - 当期 = 本月 1 日–截止日，各渠道销售额与行数；
-      - 主力渠道 = 上月销售额 ≥ CH_REG_MIN_SALES 且行数 ≥ 3；
-      - 断崖 = 当期销售额 < 上月 × CH_REG_RATIO（默认 5%）。
+      - 主力渠道 = 同期基线销售额 ≥ CH_REG_MIN_SALES 且行数 ≥ 3；
+      - 断崖 = 当期销售额 < 同期基线 × CH_REG_RATIO（默认 5%）。
     返回命中详情或 None。调用方据此触发强制重导；两份独立快照都断崖才判源表真没录。
     """
     ym = cutoff.strftime("%Y-%m")
@@ -1186,8 +1194,14 @@ def channel_regression_issue(rows: list[dict], cutoff: date) -> dict | None:
         ch = str(r.get("ch") or "") or "未知渠道"
         sales = float(r.get("sales") or 0)
         rym = str(r.get("ym") or "")
-        bucket = prev if rym == prev_ym else cur if rym == ym else None
-        if bucket is None:
+        if rym == prev_ym:
+            # 与当期天数对齐：只取上月 1 日–同一日，避免「整月 vs 前 N 天」的月初误报
+            if rd.day > cutoff.day:
+                continue
+            bucket = prev
+        elif rym == ym:
+            bucket = cur
+        else:
             continue
         v = bucket.setdefault(ch, [0.0, 0.0])
         v[0] += sales
@@ -1825,9 +1839,26 @@ def main() -> int:
     log(f"[列检查] {cur_ym} 渠道覆盖 {ch_cur} 个（上月 {ch_prev} 个）"
         + ("，本月尚未录全，渠道归因按「本期无数据」表述" if month_partial else ""))
     prov_missing = sh_prov > 0.15
+    # 表头缺失但靠位置兜底成功时 prov_missing 会是 0，静默无痕；
+    # 这里单独留痕，页面挂黄色提示条并在发布后开 Issue，提醒尽快修源表表头。
+    prov_fallback = any(bool((v or {}).get("prov_fallback")) for v in per_source.values())
+    if prov_fallback and not prov_missing:
+        log("[列检查] ⚠ 源表「省份」表头为空，已按列位置兜底；数据本身可用，但结构变化会导致静默错位")
     if prov_missing:
         log(f"[列检查] ⚠ 省份列空值占 {sh_prov*100:.1f}%（>15%）：源表「省份」列疑似缺失或被清空，"
             "省份/区域结论不可用，页面会挂红色提示条")
+
+    # 数据内容版本：只哈希「会影响页面数字」的语义字段，不含任何时间戳。
+    # 发布去重与页面「数据变更」标识都用它，重跑但数据没变时版本号不变。
+    data_ver = hashlib.sha256(json.dumps({
+        "rows": agg["rows"],
+        "dims": agg["dims"],
+        "cut": ({k: cut.get(k) for k in ("ym", "ly", "day", "daysInMonth", "mode",
+                                        "prev", "prevDay", "prevDaysInMonth")}
+                if cut else None),
+        "targets": targets,
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:10]
+    log(f"[数据版本] {data_ver}")
     if cut:
         log(f"同期日口径：{cut['ym']} 截止 {cut['day']} 日；同比对比 {cut['ly']} "
             f"（mode={cut['mode']}，去年该月有 {cut['lyDays']} 天记录）")
@@ -1855,12 +1886,14 @@ def main() -> int:
             "content_watch": content_watch,
             "month_owner": minfo["month_owner"],
             "rows_raw": len(merged),
+            "data_ver": data_ver,
             "columns": {
                 "cur_ym": cur_ym,
                 "prov_blank_share": round(sh_prov, 4),
                 "owner_blank_share": round(sh_owner, 4),
                 "ch_blank_share": round(sh_ch, 4),
                 "prov_missing": prov_missing,
+                "prov_fallback": prov_fallback,
                 "ch_cur": ch_cur,
                 "ch_prev": ch_prev,
                 "month_partial": month_partial,

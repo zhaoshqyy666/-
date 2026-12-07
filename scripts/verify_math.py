@@ -444,6 +444,7 @@ def section_page(ds: dict, html_path: Path | None = None) -> None:
         ci = ths.index("销售额")
         trs = re.findall(r"<tr>([\s\S]*?)</tr>", tbl)[1:]
         vals = []
+        n_wan = 0          # 「万」单位的行数：每行按 0.1 万显示，四舍五入误差可达 ±500 元
         for tr in trs:
             tds = re.findall(r"<td[^>]*>([\s\S]*?)</td>", tr)
             if len(tds) <= ci:
@@ -452,9 +453,16 @@ def section_page(ds: dict, html_path: Path | None = None) -> None:
             mm = re.match(r"^([\d,.]+)(万)?$", txt)
             if mm:
                 v = float(mm.group(1).replace(",", ""))
-                vals.append(v * 1e4 if mm.group(2) else v)
+                if mm.group(2):
+                    vals.append(v * 1e4)
+                    n_wan += 1
+                else:
+                    vals.append(v)
         if vals:
-            chk(near(sum(vals), shown, max(2000.0, 0.001 * shown)),
+            # 容差要覆盖「显示精度」：万单位行每行 ±500 元，30 行曾累积 2,000 元误差被判 FAIL
+            # （84.0万 vs 84.2万）。按万单位行数放宽，既不为噪声告警，也能抓住万元级真实差错。
+            tol = max(2000.0, 0.001 * shown, 500.0 * n_wan)
+            chk(near(sum(vals), shown, tol),
                 f"04 表（{len(vals)} 行）：销售额列相加 = 合计",
                 f"{wan(sum(vals))} vs {wan(shown)}")
             chk(near(shown, k["curM"], max(2000.0, 0.001 * shown)),

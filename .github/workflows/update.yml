@@ -59,6 +59,7 @@ jobs:
       - name: 注入仓库地址与触发令牌
         env:
           DASH_TRIGGER_TOKEN: ${{ secrets.DASH_TRIGGER_TOKEN }}
+          DASH_PROXY_URL: ${{ vars.DASH_PROXY_URL }}
           GH_REPO_NAME: ${{ github.repository }}
         run: |
           python - <<'PYEOF'
@@ -67,6 +68,10 @@ jobs:
           p = Path('scripts/template.html')
           s = p.read_text(encoding='utf-8')
           s = s.replace('__GH_REPO__', os.environ['GH_REPO_NAME'])
+          # 服务端触发代理地址（Netlify Functions / Cloudflare Pages Functions）
+          proxy = (os.environ.get('DASH_PROXY_URL') or '').strip()
+          s = s.replace('__DASH_PROXY__', proxy)
+          print('proxy injected: %s' % (proxy or '<none>'))
           tok = (os.environ.get('DASH_TRIGGER_TOKEN') or '').strip()
           if tok:
               b64 = base64.b64encode(tok.encode()).decode()
@@ -88,8 +93,10 @@ jobs:
         run: |
           mkdir -p config
           if [ -z "$TARGETS_B64" ]; then
-            echo "::warning::缺少 Secret TARGETS_B64，达成率与缺口会留空"
-            exit 0
+            # 不能只 warning：页面照常发布、达成率/缺口全「—」，等于静默丢核心指标。
+            # 直接失败 → 保留上一版 → 自动开 Issue，逼着人处理。
+            echo "::error::缺少 Secret TARGETS_B64，达成率与缺口会全部为空，拒绝发布"
+            exit 1
           fi
           printf '%s' "$TARGETS_B64" | base64 -d > config/targets.csv
           echo "目标行数=$(wc -l < config/targets.csv)"
@@ -181,10 +188,20 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           BuildVer=$(cat site/version.txt)
-          # 数据签名＝数据集 + 模板指纹。一天跑 4 次时，只有内容真的变了才发布，
-          # 否则会白白刷新版本号，让人以为「数据更新了」其实只是重跑。
+          # 数据签名＝数据内容版本（sync 写入，只哈希语义字段）+ 模板指纹 + 加密标记。
+          # 旧实现直接哈希整个 dataset.json，而它含 generated_at / sources 时间戳，
+          # 每次构建必变 → 去重永不生效，一天 24 次 cron 全部重发、白刷「更新于」。
           ENC_TAG=$([ "${{ vars.PUBLISH_ENCRYPTED }}" = "true" ] && echo enc || echo plain)
-          SIG=$( ({ cat data/dataset.json; cat site/tpl_hash.txt 2>/dev/null || true; echo "$ENC_TAG"; } | sha256sum | cut -d' ' -f1 ) )
+          DATA_VER=$(python -c "import json;print((json.load(open('data/dataset.json',encoding='utf-8')).get('meta') or {}).get('data_ver',''))")
+          TPL_HASH=$(cat site/tpl_hash.txt 2>/dev/null || true)
+          if [ -n "$DATA_VER" ]; then
+            SIG=$(printf '%s|%s|%s' "$DATA_VER" "$TPL_HASH" "$ENC_TAG" | sha256sum | cut -d' ' -f1)
+            echo "数据版本=$DATA_VER"
+          else
+            # 兼容旧 dataset（还没写 data_ver）：退回整文件哈希
+            SIG=$( ({ cat data/dataset.json; cat site/tpl_hash.txt 2>/dev/null || true; echo "$ENC_TAG"; } | sha256sum | cut -d' ' -f1 ) )
+            echo "WARN: dataset 无 data_ver，退回整文件哈希"
+          fi
           git fetch origin gh-pages --depth=1 >/dev/null 2>&1 || true
           OLD_SIG=$(git show origin/gh-pages:state.txt 2>/dev/null | tr -d '\r\n' || true)
           if [ -n "$OLD_SIG" ] && [ "$OLD_SIG" = "$SIG" ]; then

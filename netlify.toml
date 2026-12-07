@@ -1,0 +1,7 @@
+[build]
+  publish = "proxy/public"
+  functions = "proxy/netlify/functions"
+
+# 只部署触发代理，不构建看板本体；看板由 GitHub Actions 构建并发布到 gh-pages。
+[functions]
+  node_bundler = "esbuild"

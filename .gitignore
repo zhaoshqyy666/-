@@ -1,0 +1,18 @@
+# 构建输入（含经营目标，public 仓库禁止入库）
+config/targets.csv
+config/dash_password.txt
+data/
+report/
+# 构建产物
+output/
+site/
+logs/
+.deploy_check_pending.json
+# Python
+__pycache__/
+scripts/__pycache__/
+*.pyc
+# 历史工作流副本（仅本地调试用）
+new_update.yml
+remote_update.yml
+remote_update2.yml

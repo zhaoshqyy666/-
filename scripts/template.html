@@ -1642,7 +1642,9 @@ function computeKPI(st){
     accLast: hasLastSlice ? accLast : null,
     accDiff: hasLastSlice ? acc - accLast : null,
     accRateYoY: (hasLastSlice && accLast > 0) ? (acc-accLast)/accLast : null,
-    pace: maxM/12,
+    /* 累计时间进度＝1 月到截止日的天数 / 全年天数；不能用当前所选月份，
+       否则单看 12 月会得到 19.4%，与「年度目标达成」的分母不是同一时间轴。 */
+    pace: periodPace(y, (function(){ var a=[]; for(var i=1;i<=maxM;i++) a.push(i); return a; })()),
     paceM: periodPace(y, months),
     partial: partial,
     ex: ex,
@@ -2904,7 +2906,10 @@ function s1Lines(st, k, natK){
   if(shareY1 !== null)
     seg2.push('占全国累计 <b>'+(shareY1*100).toFixed(1)+'%</b>（全国 '+fmtWan(natK.acc)+'）');
   else if(k.accRate !== null && k.accRate !== undefined)
-    seg2.push('年度目标达成 <b>'+fmtPct(k.accRate)+'</b>（时间进度 '+fmtPct(k.pace)+'）');
+    seg2.push('年度目标达成 <b>'+fmtPct(k.accRate)+'</b>（时间进度 '+fmtPct(k.pace)
+      + (k.pace !== null && k.pace !== undefined && Math.abs((k.accRate-k.pace)*100) >= 3
+         ? '，' + (k.accRate > k.pace ? '领先' : '落后') + ' ' + Math.abs((k.accRate-k.pace)*100).toFixed(1) + ' 个点'
+         : '') + '）');
   if(k.accRateYoY !== null && k.accRateYoY !== undefined)
     seg2.push('累计同比 <b class="'+_dg(k.accDiff)+'">'+fmtPctSign(k.accRateYoY)+'</b>（'+fmtWanSignedF(k.accDiff)+'）');
   out.push(seg2.join('，')+'。');
@@ -4162,9 +4167,11 @@ function diagList(st){
       var dn0 = provs.filter(function(x){ return x.diff < 0; }).sort(function(a,b){ return a.diff - b.diff; });
       var f1 = '达成 ' + fmtPct(k.rateM) + '，距目标还差 ' + fmtWan(gap);
       if(dn0.length){
-        var p0 = dn0[0], pc = -p0.diff / gap * 100;
-        f1 += '；最大缺口在 ' + esc(p0.name) + '（' + fmtWanSignedF(p0.diff)
-          + (pc <= 100 ? '，占缺口 ' + Math.round(pc) + '%' : '，已超过总缺口，其余省份在补') + '）';
+        var p0 = dn0[0], downTotal = 0;
+        for(var di = 0; di < dn0.length; di++) downTotal -= dn0[di].diff;
+        var pc = downTotal > 0 ? (-p0.diff / downTotal * 100) : 0;
+        f1 += '；最大拖累在 ' + esc(p0.name) + '（同比 ' + fmtWanSignedF(p0.diff)
+          + (downTotal > 0 ? '，占同比下滑 ' + Math.round(pc) + '%' : '') + '）';
       }
       if(k.paceM !== null && k.paceM !== undefined){
         var pp = (k.rateM - k.paceM) * 100;
@@ -4961,6 +4968,17 @@ onDomReady(function(){
       var host0 = document.querySelector('.topbar');
       if(host0 && host0.parentNode){ host0.parentNode.insertBefore(bad, host0.nextSibling); }
       else { document.body.insertBefore(bad, document.body.firstChild); }
+    } else if(col && col.prov_fallback){
+      /* 表头被清空但数据还在：按列位置兜底成功，数字可用。但这是应急手段，
+         下次源表插/删一列就会静默错位，所以必须让人看见、去修表头。 */
+      var fb = document.createElement('div');
+      fb.className = 'stale-bar';
+      fb.setAttribute('role', 'status');
+      fb.innerHTML = '源表 <b>「省份」表头为空</b>，本次已按列位置兜底读取，'
+        + '数字可用；但表头结构一变就会错位，请尽快在源表恢复「省份」表头（第 5 列）。';
+      var hostF = document.querySelector('.topbar');
+      if(hostF && hostF.parentNode){ hostF.parentNode.insertBefore(fb, hostF.nextSibling); }
+      else { document.body.insertBefore(fb, document.body.firstChild); }
     }
     var cut = (d && d.cut && d.cut.date) || (d && d.meta && d.meta.cutoff && d.meta.cutoff.date);
     if(!cut) return;
@@ -5123,10 +5141,13 @@ onDomReady(function(){
     try{ return decodeURIComponent(escape(window.atob(s))); }catch(e){ try{ return window.atob(s); }catch(e2){ return ''; } }
   }
   var TOK = (TOK_B64 && TOK_B64.indexOf('__') !== 0) ? dec(TOK_B64) : '';
+  /* 服务端触发代理（Netlify Function / Cloudflare Pages Function）。令牌只存在代理的
+     环境变量里，页面不内联任何 PAT——公开页内嵌 PAT 会被 GitHub 密钥扫描吊销。 */
+  var PROXY = '__DASH_PROXY__';
   var API_BASE = 'https://api.github.com/repos/' + REPO + '/actions/workflows/update.yml';
 
   tip('点击立即从钉钉抓取最新数据');
-  btn.setAttribute('title','点击立即抓取最新数据（每天 10:00 也会自动更新）');
+  btn.setAttribute('title','点击立即抓取最新数据（系统每半小时也会自动更新）');
 
   function toastCloud(msg, ms, isErr){
     var el = document.getElementById('updToast');
@@ -5273,6 +5294,37 @@ onDomReady(function(){
       toastCloud('未配置仓库信息，无法触发更新。', 8000, true);
       return;
     }
+    /* ① 代理触发：令牌在服务端，页面只发一个空 POST。命中即真正启动抓取。 */
+    if(PROXY && PROXY.indexOf('http') === 0){
+      if(polling){ toastCloud('正在更新中，请稍候…', 5000); return; }
+      var lk = parseInt(localStorage.getItem(LS_KEY) || '0', 10);
+      var wq = COOLDOWN_MS - (Date.now() - lk);
+      if(lk && wq > 0){
+        toastCloud('刚刚已触发过更新，请 ' + Math.ceil(wq/1000) + ' 秒后再试。', 6000);
+        return;
+      }
+      toastCloud('正在通知云端抓取…', 6000);
+      fetch(PROXY, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:'{}' })
+        .then(function(r){
+          return r.json().catch(function(){ return {}; }).then(function(j){ return { ok:r.ok, j:j || {} }; });
+        })
+        .then(function(res){
+          if(res.ok && res.j.ok){
+            localStorage.setItem(LS_KEY, String(Date.now()));
+            toastCloud('已开始从钉钉抓取，约需 3–6 分钟，完成后会自动提示刷新。', 9000);
+            startPoll();
+          }else{ throw new Error(res.j.error || ('HTTP ' + (res.j.status || '?'))); }
+        })
+        .catch(function(){
+          /* 代理不可达/令牌失效：不弹外部页面，直接退回「状态汇报」 */
+          var DD0 = window.__D__ || {};
+          var cut0 = (DD0.cut && DD0.cut.date) || (DD0.meta && DD0.meta.cutoff && DD0.meta.cutoff.date) || '—';
+          updBar('云端触发通道暂时不可用。当前数据<b>截至 ' + cut0 + '</b>，'
+            + '系统每半小时自动抓取一次（09:18–20:48），稍后会自动补上。', 14000, true);
+        });
+      return;
+    }
+
     if(!TOK){
       /* 2026-12-05 实测：把 PAT 内嵌进公开页，GitHub 密钥扫描会在十几分钟内自动吊销，
          所以「页面内直触发」这条路在公开托管下不成立。这里改成不弹窗、只汇报状态：
@@ -5282,18 +5334,21 @@ onDomReady(function(){
       var built = (DD.meta && DD.meta.generated_at) || '—';
       var p2 = String(built).match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
       var nowD = new Date(Date.now() + 8 * 3600 * 1000);      /* 北京时 */
-      var hBeij = nowD.getUTCHours();
-      var nextH = null;
-      for(var k = 0; k <= 12; k++){
-        var hh = (hBeij + k) % 24;
-        if(hh >= 9 && hh <= 20){ nextH = (k === 0 ? '现在这一轮' : (hh + ':00')); break; }
-      }
-      if(hBeij >= 21 || hBeij < 9){ nextH = '09:00'; }
+      var hBeij = nowD.getUTCHours(), mBeij = nowD.getUTCMinutes();
+      /* 排程：北京 09:18–20:48，每半点一次（18 分 / 48 分），旧文案写「每小时整点」是错的 */
+      var nextH;
+      if(hBeij < 9 || (hBeij === 9 && mBeij < 18)){ nextH = '09:18'; }
+      else if(hBeij > 20 || (hBeij === 20 && mBeij >= 48)){ nextH = '次日 09:18'; }
+      else if(mBeij < 18){ nextH = hBeij + ':18'; }
+      else if(mBeij < 48){ nextH = hBeij + ':48'; }
+      else if(hBeij === 20){ nextH = '次日 09:18'; }
+      else { nextH = (hBeij + 1) + ':18'; }
+      var dvTxt = (DD.meta && DD.meta.data_ver) ? ('，数据版本 <b>d-' + DD.meta.data_ver + '</b>') : '';
       /* 先把状态立刻显示出来（浏览器到 api.github.com 有时会卡住，不能让用户对着空白等），
          再异步查是否正好有一轮自动抓取在跑：在跑就接进实时进度条。 */
       function showStatus(){
-        updBar('数据已经是最新一版：<b>截至 ' + cut + '</b>，构建于 ' + built + '。'
-          + '<br><span style="opacity:.8">系统每小时自动抓取一次（09:00–20:00），下一次 <b>' + nextH + '</b>；'
+        updBar('数据已经是最新一版：<b>截至 ' + cut + '</b>' + dvTxt + '，构建于 ' + built + '。'
+          + '<br><span style="opacity:.8">系统每半小时自动抓取一次（09:18–20:48），下一次 <b>' + nextH + '</b>；'
           + '源表当天没录完时不会出半截数据，所以页面日期可能落后一天，这是正常的。</span>', 16000);
       }
       showStatus();

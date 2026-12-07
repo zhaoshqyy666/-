@@ -585,7 +585,11 @@ def compute_kpi(rows, targets, year: str, months, chs, ows, ly_rows=None, provs=
         "accLast": acc_last if has_last_slice else None,
         "accDiff": (acc - acc_last) if has_last_slice else None,
         "accRateYoY": ((acc - acc_last) / acc_last) if (has_last_slice and acc_last > 0) else None,
-        "pace": max_m / 12,
+        # 累计口径的时间进度＝从 1 月到截止日的自然天数 / 全年天数，进行中月份按截止日算。
+        # 注意不能用「当前所选月份」：单看 12 月时那是月度进度（6/31=19.4%），
+        # 而 accRate 的分母是年度目标，两者必须同一个时间轴。
+        # 旧实现 max_m/12 在 1–12 月恒为 100%，把「年度达成 106.9%」读成「全年已完成」。
+        "pace": period_pace(y, list(range(1, max_m + 1)), cut),
         "paceM": period_pace(y, months, cut),
         "partial": partial,
         "ex": ex,
@@ -690,7 +694,12 @@ def s1_summary(k, year: str, months, cut=None, prov_note: bool = False,
         seg2.append(f"占全国累计 <b>{k['acc'] / nat_acc * 100:.1f}%</b>"
                     f"（全国 {fmt_wan(nat_acc)}）")
     elif k["accRate"] is not None:
-        seg2.append(f"年度目标达成 <b>{fmt_pct(k['accRate'])}</b>（时间进度 {fmt_pct(k['pace'])}）")
+        _pg = ((k["accRate"] - k["pace"]) * 100
+               if (k.get("accRate") is not None and k.get("pace") is not None) else None)
+        seg2.append(f"年度目标达成 <b>{fmt_pct(k['accRate'])}</b>（时间进度 {fmt_pct(k['pace'])}"
+                    + (f"，{'领先' if _pg > 0 else '落后'} {abs(_pg):.1f} 个点"
+                       if (_pg is not None and abs(_pg) >= 3) else "")
+                    + "）")
     if k["accRateYoY"] is not None:
         seg2.append(f"累计同比 <b{_dg(k['accDiff'])}>{fmt_pct_sign(k['accRateYoY'])}</b>"
                     f"（{fmt_wan_signed_f(k['accDiff'])}）")
@@ -1419,10 +1428,13 @@ def diagnose(rows, ly_rows, k, attr, cut, year, months, chs, ows, provs) -> list
             fact = f"达成 {fmt_pct(k['rateM'])}，距目标还差 {fmt_wan(gap)}"
             if dn0:
                 p0 = dn0[0]
-                pc = -p0["diff"] / gap * 100
-                fact += (f"；最大缺口在 {esc(p0['name'])}（{fmt_wan_signed_f(p0['diff'])}"
-                         + (f"，占缺口 {pc:.0f}%" if pc <= 100 else "，已超过总缺口，其余省份在补")
-                         + "）")
+                # 分母必须是「同比下滑总额」，不能是「目标缺口」：目标缺口＝目标−实际，
+                # 与同比减少额不同源（目标高于去年时，即使同比不减，缺口依然存在）。
+                # 旧写法 -p0.diff/gap 会把 7.3 万算成 365.8 万的 2%，读成「缺口的 2% 来自上海」，属错误归因。
+                down_total = -sum(r["diff"] for r in dn0)
+                pc = (-p0["diff"] / down_total * 100) if down_total > 0 else 0.0
+                fact += (f"；最大拖累在 {esc(p0['name'])}（同比 {fmt_wan_signed_f(p0['diff'])}"
+                         + (f"，占同比下滑 {pc:.0f}%）" if down_total > 0 else "）"))
             # 月初看「差 405.7 万」很像落后，其实要先对时间进度才有意义（12-05 复核）
             if k.get("paceM") is not None and k.get("rateM") is not None:
                 pp_ = (k["rateM"] - k["paceM"]) * 100
@@ -3396,8 +3408,11 @@ def main() -> int:
     src_ok = [s for s in sources if s.get("ok")]
     per = meta.get("per_source") or {}
 
-    meta_line = (f'<span class="dot"></span>数据更新 <b>{meta["generated_at"]}</b><br>'
-                 f'数据源 {len(src_ok)} 个 · 明细 <b>{meta["rows_raw"]:,}</b> 行')
+    _dv = (meta.get("data_ver") or "").strip()
+    meta_line = (f'<span class="dot"></span>数据更新 <b>{meta["generated_at"]}</b>'
+                 + (f' · 数据版本 <b>d-{_dv}</b>' if _dv else '')
+                 + f'<br>数据源 {len(src_ok)} 个 · 明细 <b>{meta["rows_raw"]:,}</b> 行'
+                 + ' · 含经营目标')
 
     big = next((s for s in sources if s.get("key") == "database"), {})
     big_note = ("已同步（2026 年日级明细）" if big.get("ok") else "未同步")
