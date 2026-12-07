@@ -11,6 +11,7 @@ import base64
 import calendar
 import json
 import math
+import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -130,6 +131,20 @@ def dir_cls(v) -> str:
 
 # ---------------------------------------------------------------- 数据
 CLOSED_CH = ["美团优选", "淘宝买菜"]   # 已关闭渠道的初始清单；实际以「窗口末月无销售、去年同期有销售」自动补位
+
+
+# 品名归一：去掉规格（230g / 168g / 瓶 / 袋…）与「招牌」「原味」这类前缀，
+# 用来识别「同一产品换规格」——只报单规格会把换代读成需求崩塌。
+_SPEC_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:kg|KG|Kg|g|G|ml|mL|ML|L|l|袋|瓶|包|支|罐|盒|桶|片|枚)")
+
+
+def spec_base(name: str) -> str:
+    """'招牌香菇酱168g' / '香菇酱230g' / '香菇酱450g' → '香菇酱'。"""
+    s = _SPEC_RE.sub("", str(name or ""))
+    for junk in ("招牌", "原味", "（", "）", "(", ")"):
+        s = s.replace(junk, "")
+    s = re.sub(r"[\s/·,，、\-—]+", "", s)
+    return s.strip()
 
 # 责任人归并：源表里「赵世卿」名下的销售额并入「顾沁源」，页面不再出现该姓名。
 # 在解码前改写编码行的负责人下标，dims 保留原样（只影响筛选项清单），
@@ -707,9 +722,22 @@ def s1_summary(k, year: str, months, cut=None, prov_note: bool = False,
 
     ex = k.get("ex") or {}
     if ex.get("rate") is not None:
-        out.append(f"剔除已关闭渠道（{'、'.join(ex['channels'])}）后，可比口径同比 "
-                   f"<b{_dg(ex['diff'])}>{fmt_pct_sign(ex['rate'])}</b>，"
-                   f"可比增长 {fmt_wan_signed_f(ex['diff'])}，这才是当前在售渠道的真实增速。")
+        # 累计可比与「本月可比」必须分开说：2026-12 页面上并排列出
+        # 「本月剔除停售 -11.1%」和「累计可比 +44.6%」，读者只会读成自相矛盾。
+        # 两者其实都对——存量渠道年初在涨、单月已转跌，这正是最该讲清的落差。
+        _mr = (k.get("exM") or {}).get("rate")
+        if _mr is not None and len(months) == 1:
+            _trend = ("存量渠道本月仍在增长" if _mr >= 0 else
+                      ("存量渠道本月已转跌，累计增长来自年初" if ex["rate"] > 0
+                       else "存量渠道本月继续下滑"))
+            out.append(f"剔除已关闭渠道（{'、'.join(ex['channels'])}）后，累计可比同比 "
+                       f"<b{_dg(ex['diff'])}>{fmt_pct_sign(ex['rate'])}</b>"
+                       f"（{fmt_wan_signed_f(ex['diff'])}）；本月单月可比 "
+                       f"<b{_dg(_mr)}>{fmt_pct_sign(_mr)}</b>，{_trend}。")
+        else:
+            out.append(f"剔除已关闭渠道（{'、'.join(ex['channels'])}）后，可比口径同比 "
+                       f"<b{_dg(ex['diff'])}>{fmt_pct_sign(ex['rate'])}</b>，"
+                       f"可比增长 {fmt_wan_signed_f(ex['diff'])}，这才是当前在售渠道的真实增速。")
     if k.get("partial"):
         p = k["partial"]
         out.append(f"注意：{p['m']} 月数据可能尚未同步完整（仅为近 {p['n']} 个月均值的 "
@@ -797,25 +825,49 @@ def s3_summary(s_ch, t_ch, s_ca, t_ca, chs_filter) -> list[str]:
         # 已停售渠道本期销售额为 0，它的「同比 -32.4 万」必然排在最前；
         # 那是主动关停而不是经营下滑，把它当「下滑最多」会和下一段「已停售渠道合计拉低」自相矛盾。
         cand = [r for r in series if r.get("dYoy") is not None and not r.get("gone")]
+        spec_note = ""
         if cand:
             best = max(cand, key=lambda r: r["dYoy"])
             worst = min(cand, key=lambda r: r["dYoy"])
+            # 规格换代：同一品名的一升一降不能各报一半，否则会读成「230g 需求崩塌」。
+            # 2026-12 实测：香菇酱 230g -21.4 万、招牌 168g +4.9 万，其实是同一条产品的换代；
+            # 只报单规格会得出「主力品类腰斩」的错误结论，各规格合计才是真实经营结果。
+            if label == "品类" and worst["dYoy"] < -10000:
+                _bw = spec_base(worst["name"])
+                grp = [r for r in cand if spec_base(r["name"]) == _bw]
+                ups = [r for r in grp if r["dYoy"] > 10000 and r["name"] != worst["name"]]
+                if _bw and len(grp) >= 2 and ups:
+                    up = max(ups, key=lambda r: r["dYoy"])
+                    gd = sum(r["dYoy"] for r in grp)
+                    spec_note = (f"{esc(_bw)}换代：{esc(worst['name'])} "
+                                 f"{fmt_wan_signed_f(worst['dYoy'])} 退出、{esc(up['name'])} "
+                                 f"{fmt_wan_signed_f(up['dYoy'])} 承接，各规格合计 "
+                                 f"{fmt_wan_signed_f(gd)}——是换代不是单一规格需求崩塌")
             # 小于 1 万的波动不写进摘要，否则会出现「下滑最多的是 淘宝农场 -0.4 万」
             if best["dYoy"] > 10000 and best["name"] != top["name"]:
                 seg.append(f"同比增量最大的是 {esc(best['name'])}"
                            f"（{fmt_wan_signed_f(best['dYoy'])}）")
-            if worst["dYoy"] < -10000:
+            if worst["dYoy"] < -10000 and not spec_note:
                 seg.append(f"下滑最多的是 {esc(worst['name'])}"
                            f"（{fmt_wan_signed_f(worst['dYoy'])}）")
+        if spec_note:
+            seg.append(spec_note)
         out.append("，".join(seg) + "。")
     if s_ch:
         gone = [r for r in s_ch if r.get("gone")]
         if gone:
             gs = sum(r["dYoy"] for r in gone)
             gnames = "、".join(esc(r["name"]) for r in gone)
-            out.append(f"已停售渠道 {len(gone)} 个（{gnames}），"
-                       f"合计拉低 {fmt_wan_signed_f(gs)}；"
-                       f"这就是表中各渠道同比加总与总额同比之间的差额，不是数据错误。")
+            # 本月渠道尚未录全时，把「本期 0」写成「已停售」会踩措辞红线：
+            # 2026-12 小象超市上月还有 81.2 万，只是本月还没录，不是停售。
+            if MONTH_PARTIAL:
+                out.append(f"去年同期有销售、本期为 0 的渠道 {len(gone)} 个（{gnames}），"
+                           f"合计拉低 {fmt_wan_signed_f(gs)}；本月渠道尚未录全，暂不判退出，"
+                           f"该差额已计入表中各渠道同比，不是数据错误。")
+            else:
+                out.append(f"已停售渠道 {len(gone)} 个（{gnames}），"
+                           f"合计拉低 {fmt_wan_signed_f(gs)}；"
+                           f"这就是表中各渠道同比加总与总额同比之间的差额，不是数据错误。")
         top5 = sum(r["s"] for r in s_ch[:5])
         out.append(f"渠道结构：前 5 个渠道合计 {fmt_wan(top5)}，"
                    f"占全渠道 {fmt_pct(top5 / t_ch if t_ch else 0)}；"

@@ -1412,6 +1412,13 @@ function fmtPct(v){ if(v===null||v===undefined||!isFinite(v)) return '—'; retu
 function fmtPctSign(v){ if(v===null||v===undefined||!isFinite(v)) return '—'; return (v>0?'+':'') + (v*100).toFixed(1) + '%'; }
 function fmtInt(v){ return (v||0).toLocaleString('en-US'); }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+/* 品名归一：去掉规格（230g/168g/瓶/袋…）与「招牌」「原味」前缀，用来识别同一产品换规格。
+   与 build_dashboard.spec_base 逐字对齐，避免筛选后文案与预渲染不一致。 */
+function specBase(name){
+  var s = String(name||'').replace(/\d+(\.\d+)?\s*(kg|KG|Kg|g|G|ml|mL|ML|L|l|袋|瓶|包|支|罐|盒|桶|片|枚)/g,'');
+  ['招牌','原味','（','）','(',')'].forEach(function(j){ s = s.split(j).join(''); });
+  return s.replace(/[\s\/·,，、\-—]+/g,'').trim();
+}
 function pill(v, strong){
   if(v===null||v===undefined||!isFinite(v)) return '<span class="pill na">—</span>';
   var cls = v>0?'up':(v<0?'down':'na');
@@ -2917,9 +2924,19 @@ function s1Lines(st, k, natK){
 
   var ex = k.ex || {};
   if(ex.rate !== null && ex.rate !== undefined){
-    out.push('剔除已关闭渠道（'+esc((ex.channels||CLOSED).join('、'))+'）后，可比口径同比 '
-      + '<b class="'+_dg(ex.diff)+'">'+fmtPctSign(ex.rate)+'</b>，可比增长 '+fmtWanSignedF(ex.diff)
-      + '，这才是当前在售渠道的真实增速。');
+    /* 累计可比与「本月可比」必须分开说，否则页面上并排的 -11.1% 与 +44.6% 会被读成自相矛盾 */
+    var _mr = (k.exM && k.exM.rate !== null && k.exM.rate !== undefined) ? k.exM.rate : null;
+    if(_mr !== null && k.months && k.months.length === 1){
+      var _trend = _mr >= 0 ? '存量渠道本月仍在增长'
+        : (ex.rate > 0 ? '存量渠道本月已转跌，累计增长来自年初' : '存量渠道本月继续下滑');
+      out.push('剔除已关闭渠道（'+esc((ex.channels||CLOSED).join('、'))+'）后，累计可比同比 '
+        + '<b class="'+_dg(ex.diff)+'">'+fmtPctSign(ex.rate)+'</b>（'+fmtWanSignedF(ex.diff)+'）；本月单月可比 '
+        + '<b class="'+_dg(_mr)+'">'+fmtPctSign(_mr)+'</b>，'+_trend+'。');
+    } else {
+      out.push('剔除已关闭渠道（'+esc((ex.channels||CLOSED).join('、'))+'）后，可比口径同比 '
+        + '<b class="'+_dg(ex.diff)+'">'+fmtPctSign(ex.rate)+'</b>，可比增长 '+fmtWanSignedF(ex.diff)
+        + '，这才是当前在售渠道的真实增速。');
+    }
   }
   if(k.partial){
     out.push('注意：'+k.partial.m+' 月数据可能尚未同步完整（仅为近 '+k.partial.n+' 个月均值的 '
@@ -3003,19 +3020,43 @@ function s3Lines(resCh, tCh, resCa, tCa){
     var seg = [label+'上 <b>'+esc(top.name)+'</b> 以 <b>'+fmtWan(top.s)+'</b> 居首（占'
       + groups[g][3]+' '+fmtPct(top.share)+'）'];
     var best = pickDelta(series, 1), worst = pickDelta(series, -1);
+    var specNote = '';
+    /* 规格换代：同一品名的一升一降不能各报一半，否则会读成「230g 需求崩塌」；
+       2026-12 实测 香菇酱 230g -21.4 万、招牌 168g +4.9 万，是同一条产品的换代 */
+    if(label === '品类' && worst && worst.dYoy < -10000){
+      var base = specBase(worst.name);
+      if(base){
+        var grp = series.filter(function(r){ return !r.gone && specBase(r.name) === base; });
+        var ups = grp.filter(function(r){ return r.dYoy > 10000 && r.name !== worst.name; });
+        if(grp.length >= 2 && ups.length){
+          var up = ups.sort(function(a,b){ return b.dYoy - a.dYoy; })[0];
+          var gd = 0; grp.forEach(function(r){ gd += r.dYoy; });
+          specNote = esc(base)+'换代：'+esc(worst.name)+' '+fmtWanSignedF(worst.dYoy)+' 退出、'
+            + esc(up.name)+' '+fmtWanSignedF(up.dYoy)+' 承接，各规格合计 '+fmtWanSignedF(gd)
+            + '——是换代不是单一规格需求崩塌';
+        }
+      }
+    }
     /* 小于 1 万的波动不进摘要，否则会出现「下滑最多的是 淘宝农场 -0.4 万」 */
     if(best && best.dYoy > 10000 && best.name !== top.name)
       seg.push('同比增量最大的是 '+esc(best.name)+'（'+fmtWanSignedF(best.dYoy)+'）');
-    if(worst && worst.dYoy < -10000)
+    if(worst && worst.dYoy < -10000 && !specNote)
       seg.push('下滑最多的是 '+esc(worst.name)+'（'+fmtWanSignedF(worst.dYoy)+'）');
+    if(specNote) seg.push(specNote);
     out.push(seg.join('，')+'。');
   }
   var ch = resCh.list || [];
   var goneCh = ch.filter(function(r){ return r.gone; });
   if(goneCh.length){
     var gsum = 0; goneCh.forEach(function(r){ gsum += r.dYoy; });
-    out.push('已停售渠道 '+goneCh.length+' 个（'+goneCh.map(function(r){ return esc(r.name); }).join('、')
-      +'），合计拉低 '+fmtWanSignedF(gsum)+'；这就是表中各渠道同比加总与总额同比之间的差额，不是数据错误。');
+    /* 本月渠道尚未录全时把「本期 0」写成「已停售」会踩措辞红线（2026-12 小象超市上月还有 81.2 万） */
+    if(PARTIAL){
+      out.push('去年同期有销售、本期为 0 的渠道 '+goneCh.length+' 个（'+goneCh.map(function(r){ return esc(r.name); }).join('、')
+        +'），合计拉低 '+fmtWanSignedF(gsum)+'；本月渠道尚未录全，暂不判退出，该差额已计入表中各渠道同比，不是数据错误。');
+    } else {
+      out.push('已停售渠道 '+goneCh.length+' 个（'+goneCh.map(function(r){ return esc(r.name); }).join('、')
+        +'），合计拉低 '+fmtWanSignedF(gsum)+'；这就是表中各渠道同比加总与总额同比之间的差额，不是数据错误。');
+    }
   }
   if(ch.length >= 5){
     var t5 = 0; for(var i=0;i<5;i++) t5 += ch[i].s;

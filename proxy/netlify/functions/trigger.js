@@ -63,17 +63,36 @@ exports.handler = async (event) => {
     });
   }
 
-  // 顺手把刚创建的 runId 带回去，前端可精确轮询这一次（拿不到也不影响）
+  // 顺手把刚创建的 runId 带回去，前端可精确轮询这一次。
+  // 注意：dispatch 后 GitHub 的 runs 列表有 1–5 秒索引延迟，只取 "最新一条" 会拿到
+  // 上一轮（2026-12-07 实测：新 run 已在跑，返回的却是 1 小时前的 runId）。
+  // 因此要求 created_at 不早于本次请求时刻，最多轮询 4 次；仍拿不到就返回 null，
+  // 前端会退化成「不指定 runId 的轮询」，不影响功能。
+  const startedAt = Date.now();
   let runId = null;
+  let runs = [];
   try {
-    await new Promise((s) => setTimeout(s, 1200));
-    const lr = await fetch(
-      `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?per_page=1`,
-      { headers: { Authorization: `token ${TOKEN}`, Accept: 'application/vnd.github+json', 'User-Agent': 'dash-trigger-proxy' } }
-    );
-    const j = await lr.json();
-    runId = (j.workflow_runs && j.workflow_runs[0] && j.workflow_runs[0].id) || null;
+    for (let i = 0; i < 4 && !runId; i++) {
+      await new Promise((s) => setTimeout(s, 1200));
+      const lr = await fetch(
+        `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?per_page=5`,
+        { headers: { Authorization: `token ${TOKEN}`, Accept: 'application/vnd.github+json', 'User-Agent': 'dash-trigger-proxy' } }
+      );
+      if (!lr.ok) break;
+      const j = await lr.json();
+      runs = j.workflow_runs || [];
+      const hit = runs.find((r) => r.event === 'workflow_dispatch'
+        && new Date(r.created_at).getTime() >= startedAt - 20000);
+      if (hit) runId = hit.id;
+    }
   } catch (e) { /* 忽略：runId 只是锦上添花 */ }
 
-  return reply(200, { ok: true, runId });
+  // 顺手把「上一次成功的数据截至日」带回去，页面可以立刻显示，不用先查文件
+  let lastRun = null;
+  try {
+    const done = runs.find((r) => r.event === 'workflow_dispatch' && r.id !== runId && r.conclusion);
+    if (done) lastRun = { id: done.id, at: done.updated_at, ok: done.conclusion === 'success' };
+  } catch (e) { /* 忽略 */ }
+
+  return reply(200, { ok: true, runId, dispatchedAt: new Date(startedAt).toISOString(), lastRun });
 };
