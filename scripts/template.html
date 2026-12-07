@@ -4904,8 +4904,9 @@ onDomReady(function(){
     var ts = String(m.generated_at || '').replace('T', ' ').slice(0, 19);
     var n = (m.sources || []).length;
     var rows = Number(m.rows_raw || 0).toLocaleString('en-US');
-    el.innerHTML = '<span class="dot"></span>数据更新 <b>' + ts + '</b><br>'
-                 + '数据源 ' + n + ' 个 · 明细 <b>' + rows + '</b> 行';
+    el.innerHTML = '<span class="dot"></span>数据更新 <b>' + ts + '</b>'
+                 + (m.data_ver ? ' · 数据版本 <b>d-' + m.data_ver + '</b>' : '')
+                 + '<br>数据源 ' + n + ' 个 · 明细 <b>' + rows + '</b> 行 · 含经营目标';
     /* 按钮悬停提示里的「当前数据版本」必须跟这里同源，否则会一直停在页面构建时间 */
     if(window.__cgbSetDataTime) window.__cgbSetDataTime(m.generated_at || '');
   }
