@@ -574,20 +574,43 @@ def compute_kpi(rows, targets, year: str, months, chs, ows, ly_rows=None, provs=
     has_prev = prev_m > 0
     has_yoy = has_last_slice and last_y > 0
 
-    # 刚开月数据未同步完整：本月低于近 3 个月均值的 60% 时给出提示
+    # 当月只录到第 N 天时，任何「和整月比」的数字都会失真：
+    # ① 达成率 18.8% 的分母是整月目标 450 万 → 要同时给「按进度折算目标」；
+    # ② 「近 3 个月均值的 16%」是把 6 天和整月均值比 → 必须换成日均对日均。
+    # 同比/环比本来就按同期日对齐（只比去年/上月 1–6 日），这两项不用改。
     latest_m = max((int(x[5:7]) for x in {r["ym"] for r in rows if r["ym"].startswith(year + "-")}),
                    default=None)
     partial = None
     if latest_m and len(months) == 1 and months[0] == latest_m:
         cur_v = cur.get(month_key(y, months[0]), 0.0)
-        prv = [cur.get(month_key(y, m), 0.0) for m in range(months[0] - 1, 0, -1)]
-        prv = [v for v in prv if v > 0][:3]
-        if prv and cur_v < 0.6 * (sum(prv) / len(prv)):
-            partial = {"m": months[0], "cur": cur_v, "avg": sum(prv) / len(prv), "n": len(prv)}
+        cur_day = int(cut["day"]) if (cut and cut.get("day")) else None
+        dim = int(cut["daysInMonth"]) if (cut and cut.get("daysInMonth")) else None
+        prv_m = [m for m in range(months[0] - 1, 0, -1)
+                 if cur.get(month_key(y, m), 0.0) > 0][:3]
+        prv_tot = [cur.get(month_key(y, m), 0.0) for m in prv_m]
+        # 日均要用「各月自己的天数」折算，否则 30/31 天的月份会被拉平
+        prv_day = [t / calendar.monthrange(int(year), m)[1] for t, m in zip(prv_tot, prv_m)]
+        cur_day_avg = (cur_v / cur_day) if cur_day else None
+        avg_day = (sum(prv_day) / len(prv_day)) if prv_day else None
+        in_progress = bool(cur_day and dim and cur_day < dim)
+        # 触发条件：月份确实没跑完（按截止日判断），或日均明显低于近 3 个月（<60%）
+        if in_progress or (avg_day and cur_day_avg and cur_day_avg < 0.6 * avg_day):
+            partial = {
+                "m": months[0], "cur": cur_v, "avg": (sum(prv_tot) / len(prv_tot)) if prv_tot else 0.0,
+                "n": len(prv_tot), "day": cur_day, "days": dim,
+                "curDay": cur_day_avg, "avgDay": avg_day, "inProgress": in_progress,
+            }
+    # 按进度折算的月度目标（整月目标 × 已过天数占比）：12 月 6/31 天 → 450 万 × 19.4% ≈ 87.1 万。
+    # 首屏只给 18.8% 会被读成「本月崩了」，进度口径才看得出「其实基本同步」。
+    _pacem = period_pace(y, months, cut)
+    tgt_m_pace = (tgt_m * _pacem) if (tgt_m and _pacem and 0 < _pacem < 1) else None
     return {
         "months": months, "maxM": max_m, "all": len(months) == 12,
         "curM": cur_m, "prevM": prev_m, "lastY": last_y,
         "tgtM": tgt_m, "tgtYear": tgt_y,
+        "tgtMPace": tgt_m_pace,
+        "rateMPace": (cur_m / tgt_m_pace) if tgt_m_pace else None,
+        "gapMPace": (cur_m - tgt_m_pace) if tgt_m_pace else None,
         "rateM": (cur_m / tgt_m) if (tgt_m and tgt_m > 0) else None,
         "momDiff": (cur_m - prev_m) if has_prev else None,
         "momRate": ((cur_m - prev_m) / prev_m) if has_prev else None,
@@ -695,13 +718,18 @@ def s1_summary(k, year: str, months, cut=None, prov_note: bool = False,
                 f"（全国 {fmt_wan(nat_cur)}）；目标为全国口径，本段不作达成比较。")
     elif k["rateM"] is not None:
         gap = k["curM"] - k["tgtM"]
-        _ip = ""
-        if cut and cut.get("ym") and cut.get("day") and cut.get("daysInMonth"):
-            if cut["day"] < cut["daysInMonth"] and cut["ym"] == f"{year}-{(max(months) if months else 0):02d}":
-                _ip = f"（目标为整月口径，本月仅统计到 {cut['day']} 日）"
-        # 批次2：差额去掉红绿 class，让本段红绿强调不超过 2 个（环比 / 同比），其余走次级色
-        txt += (f"{pl}目标达成 <b>{fmt_pct(k['rateM'])}</b>，"
-                f"{'超出' if gap >= 0 else '尚差'} <b>{fmt_wan(abs(gap))}</b>{_ip}。")
+        _rmp, _gmp, _tmp = k.get("rateMPace"), k.get("gapMPace"), k.get("tgtMPace")
+        if _rmp is not None:
+            # 当月没跑完时，唯一有意义的达成结论是「对着进度目标」：
+            # 450 万整月目标 − 365.5 万缺口会被读成本月崩了，实际按 6/31 天折算只差 2.6 万。
+            txt += (f"{pl}目标达成 <b>{fmt_pct(k['rateM'])}</b>（整月目标 {fmt_wan(k['tgtM'])}）；"
+                    f"按时间进度折算，进度目标 {fmt_wan(_tmp)}，已完成 "
+                    f"<b>{fmt_pct(_rmp)}</b>，"
+                    f"{'超出' if _gmp >= 0 else '尚差'} <b>{fmt_wan(abs(_gmp))}</b>。")
+        else:
+            # 批次2：差额去掉红绿 class，让本段红绿强调不超过 2 个（环比 / 同比），其余走次级色
+            txt += (f"{pl}目标达成 <b>{fmt_pct(k['rateM'])}</b>，"
+                    f"{'超出' if gap >= 0 else '尚差'} <b>{fmt_wan(abs(gap))}</b>。")
     out.append(txt)
 
     seg2 = [f"1–{k['maxM']} 月累计 <b>{fmt_wan(k['acc'])}</b>"]
@@ -740,8 +768,17 @@ def s1_summary(k, year: str, months, cut=None, prov_note: bool = False,
                        f"可比增长 {fmt_wan_signed_f(ex['diff'])}，这才是当前在售渠道的真实增速。")
     if k.get("partial"):
         p = k["partial"]
-        out.append(f"注意：{p['m']} 月数据可能尚未同步完整（仅为近 {p['n']} 个月均值的 "
-                   f"{p['cur'] / p['avg'] * 100:.0f}%），达成率会偏低，建议先看上一月。")
+        # 口径红线：当月只录到第 N 天，绝不能用「6 天 ÷ 整月均值」得出 16% 这种数字，
+        # 一律换成人均等的日均（本期日均 ÷ 近 N 个月日均），并给出按进度折算的达成率。
+        _cd, _ad, _d, _ds = p.get("curDay"), p.get("avgDay"), p.get("day"), p.get("days")
+        if _cd and _ad:
+            out.append(f"注意：{p['m']} 月只录到 {_d} 日（{_d}/{_ds} 天），当前 "
+                       f"{fmt_wan(p['cur'])} 折算日均 {fmt_wan(_cd)}；近 {p['n']} 个月日均 "
+                       f"{fmt_wan(_ad)}，本期为 {_cd / _ad * 100:.0f}%。"
+                       f"同比、环比均按「同日期」对齐（只比去年 / 上月的 1–{_d} 日），不受影响。")
+        else:
+            out.append(f"注意：{p['m']} 月数据可能尚未同步完整（仅为整月均值的 "
+                       f"{p['cur'] / p['avg'] * 100:.0f}%），达成率会偏低，建议先看上一月。")
     return out
 
 
@@ -1236,7 +1273,17 @@ def headline_conclusion(attr, months, basis, k) -> str:
     tgt = k.get("tgtM")
     gap = (k["curM"] - tgt) if (tgt and k.get("rateM") is not None) else None
     if gap is not None and gap < 0:
-        txt = f'距月度目标还差 <b>{fmt_wan(abs(gap))}</b>'
+        # 当月没跑完时，「距月度目标还差 365.5 万」是拿 6 天比整月，必然吓人；
+        # 有进度目标就改说「较进度目标」的差，整月缺口退到括号里做背景。
+        if k.get("gapMPace") is not None:
+            _p = k.get("partial") or {}
+            _gd = k["gapMPace"]
+            txt = (f'较进度目标{"超出" if _gd >= 0 else "尚差"} <b>{fmt_wan(abs(_gd))}</b>'
+                   + (f'（已过 {_p.get("day")}/{_p.get("days")} 天，进度目标 '
+                      f'{fmt_wan(k["tgtMPace"])}；整月目标 {fmt_wan(tgt)}）'
+                      if _p.get("day") else ""))
+        else:
+            txt = f'距月度目标还差 <b>{fmt_wan(abs(gap))}</b>'
         if dn:
             txt += (f'，最大缺口在 <b>{esc(dn["name"])}</b>'
                     f'（<b class="down">{fmt_wan_signed_f(dn["diff"])}</b>')
@@ -1483,9 +1530,17 @@ def diagnose(rows, ly_rows, k, attr, cut, year, months, chs, ows, provs) -> list
     # R1 目标缺口（含缺口构成）
     if k.get("rateM") is not None and k.get("tgtM"):
         gap = k["tgtM"] - k["curM"]
+        _gap_pace = -(k["gapMPace"] or 0) if k.get("gapMPace") is not None else None
         if gap > 0 and gap / k["tgtM"] >= 0.02:
             dn0 = sorted([r for r in (attr.get("prov") or []) if r["diff"] < 0], key=lambda r: r["diff"])
-            fact = f"达成 {fmt_pct(k['rateM'])}，距目标还差 {fmt_wan(gap)}"
+            # 当月只录到第 N 天时，「距整月目标还差 365.5 万」不是可执行的缺口，
+            # 真正要看的是「较进度目标差多少」（12-06 实测：整月口径 365.5 万，进度口径 2.6 万）。
+            if _gap_pace is not None:
+                fact = (f"达成 {fmt_pct(k['rateM'])}（整月目标 {fmt_wan(k['tgtM'])}）；"
+                        f"按时间进度折算的进度目标 {fmt_wan(k['tgtMPace'])}，"
+                        f"{'超额' if _gap_pace <= 0 else '尚差'} {fmt_wan(abs(_gap_pace))}")
+            else:
+                fact = f"达成 {fmt_pct(k['rateM'])}，距目标还差 {fmt_wan(gap)}"
             if dn0:
                 p0 = dn0[0]
                 # 分母必须是「同比下滑总额」，不能是「目标缺口」：目标缺口＝目标−实际，
@@ -1501,7 +1556,10 @@ def diagnose(rows, ly_rows, k, attr, cut, year, months, chs, ows, provs) -> list
                 fact += (f"；时间进度 {fmt_pct(k['paceM'])}，"
                          + ("与进度基本同步" if abs(pp_) < 3 else f"{'领先' if pp_ > 0 else '落后'}进度 {abs(pp_):.1f} 个百分点"))
             out.append({"level": "high", "kind": "gap",
-                        "title": f"本月目标尚差 {fmt_wan(gap)}", "fact": fact, "anchor": "#sec4"})
+                        "title": (f"较进度目标尚差 {fmt_wan(abs(_gap_pace))}"
+                                  if (_gap_pace is not None and _gap_pace > 0)
+                                  else f"本月目标尚差 {fmt_wan(gap)}"),
+                        "fact": fact, "anchor": "#sec4"})
 
     # R2 进度落后（按日均推算月末）
     if k.get("rateM") is not None and k.get("paceM") is not None:
@@ -2024,8 +2082,33 @@ def owner_series(rows, targets, year, months, chs, ows, ly_rows=None, provs=None
     return arr, total
 
 
+def owner_zero_channel(rows, ly_rows, year: str, months) -> dict:
+    """{责任人: (渠道, 去年同期金额)}：该渠道去年同窗口有货、本期为 0，且是他最大的这类渠道。
+
+    用途：2026-12 顾沁源显示 -91.9%，读者会以为他业务崩了；实际是他主力的
+    小象超市本期没有记录（去年 18.6 万 → 0）。只报百分比不报原因＝误导归因。
+    """
+    _y = int(year)
+    cur_m = {month_key(_y, m) for m in months}
+    last_m = {month_key(_y - 1, m) for m in months}
+    cur, last = defaultdict(float), defaultdict(float)
+    for r in rows:
+        if r["ym"] in cur_m:
+            cur[(r["ow"], r["ch"])] += r["s"]
+    for r in ly_rows:
+        if r["ym"] in last_m:
+            last[(r["ow"], r["ch"])] += r["s"]
+    out = {}
+    for (ow, ch), v in last.items():
+        if v <= 0 or cur.get((ow, ch), 0.0) > 0:
+            continue
+        if v > out.get(ow, ("", 0.0))[1]:
+            out[ow] = (ch, v)
+    return out
+
+
 def people_strip(series, total: float, prov_note: bool = False,
-                 has_last: bool = True) -> str:
+                 has_last: bool = True, zero_ch: dict | None = None) -> str:
     """责任人达成条：一行看完「谁在扛、谁掉队」，目标来自 targets.csv。"""
     arr = [r for r in series if r["s"] > 0 or r["tgt"] > 0 or r.get("gone")]
     if not arr:
@@ -2069,6 +2152,12 @@ def people_strip(series, total: float, prov_note: bool = False,
         meta = (f'<div class="pmeta">占{"省内 " if prov_note else " "}{share} · 同比 {yoy_html}'
                 + ("" if prov_note else (f' · 目标 {fmt_wan(r["tgt"])}' if r["tgt"] > 0 else ""))
                 + '</div>')
+        # 同比大跌但主因是渠道当期没记录时，必须把原因贴在卡上，
+        # 否则「顾沁源 -91.9%」会被读成个人业务崩盘（实际是小象超市本期无数据）。
+        _zc = (zero_ch or {}).get(r["name"])
+        if _zc and r["yoy"] is not None and r["yoy"] <= -0.3 and _zc[1] >= 10000:
+            meta += (f'<div class="pnote">主因 {esc(_zc[0])} 本期无数据'
+                     f'（去年同期 {fmt_wan(_zc[1])}）</div>')
         # 悬停给全量对照：卡片本身只放得下「占比 / 同比 / 目标」，
         # 但判断「是他今年做得好，还是去年基数低」需要去年同期与缺口两个数
         tip = (f'{r["name"]}：本期 {fmt_wan(r["s"])}'
@@ -2221,7 +2310,8 @@ def yoy_bridge(k: dict, year: str, months) -> str:
 
 def render_p1(k: dict, year: str, months, cut: dict | None = None,
               owners=None, owner_total: float = 0.0, prov_note: bool = False,
-              bands=None, nat_cur: float = 0.0, nat_acc: float = 0.0) -> str:
+              bands=None, nat_cur: float = 0.0, nat_acc: float = 0.0,
+              zero_ch: dict | None = None) -> str:
     pl = period_label(months)
     pr = period_range(months)
     rng = (f"{year} 年 · 全年" if k["all"]
@@ -2253,9 +2343,19 @@ def render_p1(k: dict, year: str, months, cut: dict | None = None,
         h.append(f'<span>全国 <b>{fmt_wan(nat_cur)}</b></span>'
                  f'<span>本省占比 <b>{fmt_pct(prov_share_m)}</b></span>')
     elif k["tgtM"]:
-        d = k["curM"] - k["tgtM"]
-        h.append(f'<span>月度目标 <b>{fmt_wan(k["tgtM"])}</b></span>'
-                 f'<span>差额 <b class="{dir_cls(d)}">{fmt_wan_signed_f(d)}</b></span>')
+        if k.get("tgtMPace"):
+            # 当月没跑完：拿 6 天去比 450 万整月目标，差额 -365.5 万会被读成「本月崩了」。
+            # 改成同时给「进度目标」和「较进度目标的差」，这才是当月唯一可执行的结论。
+            _p = k.get("partial") or {}
+            _d = k["gapMPace"]
+            h.append(f'<span>月度目标 <b>{fmt_wan(k["tgtM"])}</b></span>'
+                     f'<span>进度目标 <b>{fmt_wan(k["tgtMPace"])}</b>'
+                     + (f'（{_p.get("day")}/{_p.get("days")} 天）' if _p.get("day") else "")
+                     + f'</span><span>较进度目标 <b class="{dir_cls(_d)}">{fmt_wan_signed_f(_d)}</b></span>')
+        else:
+            d = k["curM"] - k["tgtM"]
+            h.append(f'<span>月度目标 <b>{fmt_wan(k["tgtM"])}</b></span>'
+                     f'<span>差额 <b class="{dir_cls(d)}">{fmt_wan_signed_f(d)}</b></span>')
     else:
         h.append('<span><i class="pill na">未配置月度目标</i></span>')
     h.append('</div></div>')
@@ -2292,8 +2392,14 @@ def render_p1(k: dict, year: str, months, cut: dict | None = None,
                  f'<span>差额 <b class="{dir_cls(d)}">{fmt_wan_signed_f(d)}</b></span>')
     else:
         pp = (k["rateM"] - k["paceM"]) * 100
-        h.append(f'<span>时间进度 <b>{fmt_pct(k["paceM"])}</b></span>'
-                 f'<span>{"领先" if pp >= 0 else "落后"}时间进度 <b>{abs(pp):.1f}pt</b></span>')
+        h.append(f'<span>时间进度 <b>{fmt_pct(k["paceM"])}</b></span>')
+        # 当月没跑完时，18.8% 这个绝对数会让人以为崩了；补一条「按进度折算」的同尺度结论
+        if k.get("rateMPace") is not None:
+            h.append(f'<span data-tip="整月目标 {fmt_wan(k["tgtM"])} × 时间进度 {fmt_pct(k["paceM"])}'
+                     f' = 进度目标 {fmt_wan(k["tgtMPace"])}">按进度折算 '
+                     f'<b>{fmt_pct(k["rateMPace"])}</b></span>')
+        else:
+            h.append(f'<span>{"领先" if pp >= 0 else "落后"}时间进度 <b>{abs(pp):.1f}pt</b></span>')
     h.append('</div></div>')
 
     # 3 环比增长额
@@ -2452,15 +2558,25 @@ def render_p1(k: dict, year: str, months, cut: dict | None = None,
     # 责任人达成：把「谁在扛、谁掉队」放在 01 底部，目标取自 targets.csv
     if owners:
         h.append(people_strip(owners, owner_total, prov_note,
-                              has_last=bool(k.get("hasLastSlice"))))
+                              has_last=bool(k.get("hasLastSlice")), zero_ch=zero_ch))
 
     if k.get("partial"):
         p = k["partial"]
-        h.append(f'<div class="inline-tip"><b>{p["m"]} 月数据可能尚未同步完整</b>：当前 {fmt_wan(p["cur"])}，'
-                 f'仅为近 {p["n"]} 个月均值 {fmt_wan(p["avg"])} 的 {p["cur"] / p["avg"] * 100:.0f}%，'
-                 '达成率会明显偏低（目标按整月计）；同比、环比均已按「同期日口径」对齐'
-                 '（只比去年同月 / 上月同一天数），不受影响。'
-                 '建议先看上一月，或等数据补全后再看本月。</div>')
+        _cd, _ad, _d, _ds = p.get("curDay"), p.get("avgDay"), p.get("day"), p.get("days")
+        _rmp, _tmp = k.get("rateMPace"), k.get("tgtMPace")
+        if _cd and _ad:
+            h.append(f'<div class="inline-tip"><b>{p["m"]} 月只录到 {_d} 日（{_d}/{_ds} 天）</b>：'
+                     f'当前 {fmt_wan(p["cur"])}，<b>折算日均 {fmt_wan(_cd)}</b>；近 {p["n"]} 个月日均 '
+                     f'{fmt_wan(_ad)}，本期为 <b>{_cd / _ad * 100:.0f}%</b>。'
+                     + (f'按进度折算的月度目标是 {fmt_wan(_tmp)}，已完成 {fmt_pct(_rmp)}。'
+                        if (_rmp is not None and _tmp) else '')
+                     + f'<br>同比、环比均按<b>同日期口径</b>对齐：只比去年 / 上月的 1–{_d} 日，'
+                       '不是拿 6 天去比整月，这两项可以直接看。</div>')
+        else:
+            h.append(f'<div class="inline-tip"><b>{p["m"]} 月数据可能尚未同步完整</b>：'
+                     f'当前 {fmt_wan(p["cur"])}，仅为近 {p["n"]} 个月均值的 '
+                     f'{p["cur"] / p["avg"] * 100:.0f}%，达成率会明显偏低。'
+                     '同比、环比均已按「同期日口径」对齐，不受影响。</div>')
 
     return sum_box(s1_summary(k, year, months, cut, prov_note=prov_note,
                               nat_cur=nat_cur, nat_acc=nat_acc)) + "".join(h)
@@ -3449,6 +3565,7 @@ def main() -> int:
                                            ly_rows=ly_rows, provs=provs, cut=cut)
     p1 = render_p1(k, year, months, cut, owners=owner_rows, owner_total=owner_total,
                    prov_note=bool(provs), bands=bands,
+                   zero_ch=owner_zero_channel(rows, ly_rows or [], year, months),
                    nat_cur=(k_nat["curM"] if k_nat else 0.0),
                    nat_acc=(k_nat["acc"] if k_nat else 0.0))
     _daily = daily_series(year, cut["ym"]) if cut and cut.get("ym") else None

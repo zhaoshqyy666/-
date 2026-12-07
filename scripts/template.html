@@ -397,6 +397,8 @@
   .p-bar i{display:block;height:100%;border-radius:99px}
   .p-bar i.ok{background:var(--brand)} .p-bar i.warn{background:#E0A33A} .p-bar i.low{background:var(--up)}
   .pmeta{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* 同比大跌但原因是渠道当期没记录时，把原因贴在卡上（与 build_dashboard 的 pnote 一致） */
+  .pnote{font-size:11px;line-height:1.35;color:#B54708;margin-top:2px;white-space:normal}
   .pmeta b{font-variant-numeric:tabular-nums}
   /* 已移交责任人折成脚注：他们本期 0、无目标，不该占一格达成卡 */
   .people-foot{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;
@@ -1616,28 +1618,50 @@ function computeKPI(st){
   var hasPrev = prevM > 0;
   var hasYoy = hasLastSlice && lastY > 0;
 
-  /* 刚开月数据未同步完整：本月低于近 3 个月均值的 60% */
+  /* 当月只录到第 N 天：任何「和整月比」的数字都会失真。
+     ① 达成率要同时给「按进度折算目标」；② 近 3 个月要换成日均对日均。
+     同比/环比本来就按同期日对齐，不动。与 build_dashboard.compute_kpi 逐字一致。 */
   var partial = null;
   var yd = MONTH_DATA[st.year] || [];
   var latestM = yd.length ? Math.max.apply(null, yd) : 0;
+  var _cutDay = (CUT && CUT.day) ? CUT.day : null;
+  var _cutDim = (CUT && CUT.daysInMonth) ? CUT.daysInMonth : null;
+  var _inProgress = !!(_cutDay && _cutDim && _cutDay < _cutDim);
   if(latestM && months.length === 1 && months[0] === latestM){
     var curV = cur[ymKey(y, months[0])] || 0;
-    var prv = [];
+    var prv = [], prvM = [];
     for(var pm=months[0]-1; pm>=1; pm--){
       var pv = cur[ymKey(y,pm)] || 0;
-      if(pv > 0) prv.push(pv);
+      if(pv > 0){ prv.push(pv); prvM.push(pm); }
       if(prv.length >= 3) break;
     }
     if(prv.length){
-      var avg = prv.reduce(function(a,b){ return a+b; }, 0) / prv.length;
-      if(curV < avg * 0.6) partial = {m: months[0], cur: curV, avg: avg, n: prv.length};
+      var sumT = prv.reduce(function(a,b){ return a+b; }, 0);
+      var avg = sumT / prv.length;
+      /* 各月天数不同，日均必须用各自天数折算，否则 30/31 天的月份被拉平 */
+      var dsum = 0;
+      for(var pi=0; pi<prvM.length; pi++) dsum += new Date(y, prvM[pi], 0).getDate();
+      var avgDay = dsum ? sumT / dsum : null;
+      var curDayAvg = _cutDay ? curV / _cutDay : null;
+      if(_inProgress || (avgDay && curDayAvg && curDayAvg < 0.6 * avgDay)){
+        partial = {m: months[0], cur: curV, avg: avg, n: prv.length,
+                   day: _cutDay, days: _cutDim, curDay: curDayAvg, avgDay: avgDay,
+                   inProgress: _inProgress};
+      }
     }
   }
+  /* 按进度折算的月度目标：整月目标 × 已过天数占比（12 月 6/31 → 450 万 × 19.4% ≈ 87.1 万）。
+     只给 18.8% 会被读成「本月崩了」，进度口径才看得出「其实基本同步」。 */
+  var _paceM = periodPace(y, months);
+  var tgtMPace = (tgtM && _paceM && _paceM > 0 && _paceM < 1) ? tgtM * _paceM : null;
 
   return {
     months: months, all: all, maxM: maxM,
     curM: curM, prevM: prevM, lastY: lastY,
     tgtM: tgtM, tgtYear: tgtYear,
+    tgtMPace: tgtMPace,
+    rateMPace: tgtMPace ? curM / tgtMPace : null,
+    gapMPace: tgtMPace ? curM - tgtMPace : null,
     rateM: (tgtM && tgtM > 0) ? curM/tgtM : null,
     momDiff: hasPrev ? curM - prevM : null,
     momRate: hasPrev ? (curM-prevM)/prevM : null,
@@ -1866,6 +1890,38 @@ function targetByOwner(year, months, chs){
   }
   return out;
 }
+/* 责任人同比大跌时找「去年有、本期为 0」的主力渠道：顾沁源 -91.9% 其实是小象超市
+   本期无记录（去年 18.6 万 → 0），只报百分比不报原因就是把渠道问题算到人头上。
+   与 build_dashboard.owner_zero_channel 同口径。 */
+function ownerZeroChannel(st){
+  var curSet = {}, lastSet = {};
+  monthsOf(st).forEach(function(m){
+    curSet[ymKey(+st.year, m)] = 1;
+    lastSet[ymKey(+st.year - 1, m)] = 1;
+  });
+  var cur = Object.create(null), last = Object.create(null);
+  function bump(map, ow, ch, v){
+    var k = ow + '\u0001' + ch;
+    map[k] = (map[k] || 0) + v;
+  }
+  var cr = filterRows(st.year, st.chs, [], st.provs, true);
+  for(var i=0;i<cr.length;i++){
+    if(curSet[+cr[i].ym.slice(5,7)]) bump(cur, cr[i].ow, cr[i].ch, cr[i].s);
+  }
+  var lr = filterRows(String(+st.year - 1), st.chs, [], st.provs, true);
+  for(var j=0;j<lr.length;j++){
+    if(lastSet[+lr[j].ym.slice(5,7)]) bump(last, lr[j].ow, lr[j].ch, lr[j].s);
+  }
+  var out = Object.create(null);
+  for(var k in last){
+    var v = last[k];
+    if(v <= 0 || (cur[k] || 0) > 0) continue;
+    var parts = k.split('\u0001'), ow = parts[0], ch = parts[1];
+    if(!out[ow] || v > out[ow].v) out[ow] = {ch: ch, v: v};
+  }
+  return out;
+}
+
 function ownerStrip(st){
   /* 点选责任人后，本卡必须**仍列出全部在岗责任人**：只剩一格就既切不到别人、也取消不了。
      所以列表口径解掉 st.ows（省份/渠道/月份筛选照旧），而「合计 / 目标 / 达成」只用当前口径。
@@ -1885,6 +1941,8 @@ function ownerStrip(st){
      就是「江苏达成 7.6%」那类必然被误读的数字。与 01 的 KPI 卡同处理：改看「占其全国份额」。
      所以这里另算一份「解掉省份」的全国口径，只用来做分母。 */
   var pvScoped = !!(st.provs && st.provs.length);
+  /* 责任人同比大跌的渠道原因：只算一次，逐卡复用 */
+  var zeroCh = ownerZeroChannel(st);
   var natS = null, natTot = 0;
   if(pvScoped){
     var natSt = {}; for(var nk in base) natSt[nk] = base[nk];
@@ -1975,6 +2033,9 @@ function ownerStrip(st){
     var meta = '<div class="pmeta">' + (pvScoped ? '占省内 ' : '占 ')
              + (r.share * 100).toFixed(1) + '% · 同比 ' + yoyHtml
              + ((!pvScoped && t > 0) ? ' · 目标 ' + fmtWan(t) : '') + '</div>';
+    var _zc = zeroCh && zeroCh[r.name];
+    if(_zc && r.yoy !== null && r.yoy !== undefined && r.yoy <= -0.3 && _zc.v >= 10000)
+      meta += '<div class="pnote">主因 ' + esc(_zc.ch) + ' 本期无数据（去年同期 ' + fmtWan(_zc.v) + '）</div>';
     /* 悬停给全量对照：卡片只放得下「占比 / 同比 / 目标」，
        但判断「是他今年做得好，还是去年基数低」需要去年同期与缺口 */
     var tip = r.name + '：本期 ' + fmtWan(r.s) + '（占' + (pvScoped ? '省内 ' : ' ')
@@ -2081,9 +2142,18 @@ function renderP1(st){
     h += '<span>全国 <b>'+fmtWan(natK.curM)+'</b></span>'
        + '<span>本省占比 <b>'+fmtPct(shareM)+'</b></span>';
   }else if(k.tgtM){
-    var d1 = k.curM - k.tgtM;
-    h += '<span>月度目标 <b>'+fmtWan(k.tgtM)+'</b></span>'
-       + '<span>差额 <b class="'+dirCls(d1)+'">'+fmtWanSignedF(d1)+'</b></span>';
+    if(k.tgtMPace){
+      /* 当月没跑完：同时给「进度目标」与「较进度目标的差」，否则 -365.5 万会被读成本月崩了 */
+      var _p1 = k.partial || {};
+      h += '<span>月度目标 <b>'+fmtWan(k.tgtM)+'</b></span>'
+         + '<span>进度目标 <b>'+fmtWan(k.tgtMPace)+'</b>'
+         + (_p1.day ? ('（'+_p1.day+'/'+_p1.days+' 天）') : '') + '</span>'
+         + '<span>较进度目标 <b class="'+dirCls(k.gapMPace)+'">'+fmtWanSignedF(k.gapMPace)+'</b></span>';
+    } else {
+      var d1 = k.curM - k.tgtM;
+      h += '<span>月度目标 <b>'+fmtWan(k.tgtM)+'</b></span>'
+         + '<span>差额 <b class="'+dirCls(d1)+'">'+fmtWanSignedF(d1)+'</b></span>';
+    }
   }else{
     h += '<span><i class="pill na">未配置月度目标</i></span>';
   }
@@ -2120,8 +2190,14 @@ function renderP1(st){
        + '<span>差额 <b class="'+dirCls(d2)+'">'+fmtWanSignedF(d2)+'</b></span>';
   }else{
     var pp = (k.rateM - k.paceM) * 100;
-    h += '<span>时间进度 <b>'+fmtPct(k.paceM)+'</b></span>'
-       + '<span>'+(pp>=0?'领先':'落后')+'时间进度 <b>'+Math.abs(pp).toFixed(1)+'pt</b></span>';
+    h += '<span>时间进度 <b>'+fmtPct(k.paceM)+'</b></span>';
+    /* 当月没跑完时 18.8% 这个绝对数会被读成崩了，补一条同尺度的「按进度折算」 */
+    if(k.rateMPace !== null && k.rateMPace !== undefined){
+      h += '<span data-tip="整月目标 '+fmtWan(k.tgtM)+' × 时间进度 '+fmtPct(k.paceM)
+         + ' = 进度目标 '+fmtWan(k.tgtMPace)+'">按进度折算 <b>'+fmtPct(k.rateMPace)+'</b></span>';
+    } else {
+      h += '<span>'+(pp>=0?'领先':'落后')+'时间进度 <b>'+Math.abs(pp).toFixed(1)+'pt</b></span>';
+    }
   }
   h += '</div></div>';
 
@@ -2311,11 +2387,19 @@ function renderP1(st){
   }
   if(k.partial){
     var pt = k.partial;
-    h += '<div class="inline-tip"><b>'+pt.m+' 月数据可能尚未同步完整</b>：当前 '+fmtWan(pt.cur)
-       + '，仅为近 '+pt.n+' 个月均值 '+fmtWan(pt.avg)+' 的 '+Math.round(pt.cur/pt.avg*100)+'%，'
-       + '达成率会明显偏低（目标按整月计）；同比、环比均已按「同期日口径」对齐'
-       + '（只比去年同月 / 上月同一天数），不受影响。'
-       + '建议先看上一月，或等数据补全后再看本月。</div>';
+    if(pt.curDay && pt.avgDay){
+      h += '<div class="inline-tip"><b>'+pt.m+' 月只录到 '+pt.day+' 日（'+pt.day+'/'+pt.days+' 天）</b>：当前 '
+         + fmtWan(pt.cur)+'，<b>折算日均 '+fmtWan(pt.curDay)+'</b>；近 '+pt.n+' 个月日均 '
+         + fmtWan(pt.avgDay)+'，本期为 <b>'+Math.round(pt.curDay/pt.avgDay*100)+'%</b>。'
+         + (k.rateMPace !== null && k.rateMPace !== undefined
+            ? ('按进度折算的月度目标是 '+fmtWan(k.tgtMPace)+'，已完成 '+fmtPct(k.rateMPace)+'。') : '')
+         + '<br>同比、环比均按<b>同日期口径</b>对齐：只比去年 / 上月的 1–'+pt.day+' 日，'
+         + '不是拿 '+pt.day+' 天去比整月，这两项可以直接看。</div>';
+    } else {
+      h += '<div class="inline-tip"><b>'+pt.m+' 月数据可能尚未同步完整</b>：当前 '+fmtWan(pt.cur)
+         + '，仅为近 '+pt.n+' 个月均值的 '+Math.round(pt.cur/pt.avg*100)+'%，达成率会明显偏低。'
+         + '同比、环比均已按「同期日口径」对齐，不受影响。</div>';
+    }
   }
   return sumBox(s1Lines(st, k, natK), '本期摘要') + h;
 }
@@ -2897,16 +2981,20 @@ function s1Lines(st, k, natK){
     txt += '已筛省份，占全国'+pl+'销售额 <b>'+(shareM1*100).toFixed(1)+'%</b>（全国 '
          + fmtWan(natK.curM)+'）；目标为全国口径，本段不作达成比较。';
   }else if(k.rateM !== null && k.rateM !== undefined){
-    var gap = k.curM - k.tgtM, ip = '';
-    var mm = monthsOf(st), lastM = mm[mm.length-1];
-    if(CUT && CUT.ym && CUT.day && CUT.daysInMonth && CUT.day < CUT.daysInMonth
-       && CUT.ym === (st.year + '-' + pad2(lastM))){
-      ip = '（目标为整月口径，本月仅统计到 '+CUT.day+' 日）';
+    var gap = k.curM - k.tgtM;
+    if(k.rateMPace !== null && k.rateMPace !== undefined){
+      /* 当月没跑完：拿 6 天比 450 万整月目标，差额 -365.5 万会被读成「本月崩了」；
+         有进度目标就改说「较进度目标」的差，整月缺口退到括号里做背景 */
+      var _pp = k.partial || {};
+      txt += pl+'目标达成 <b>'+fmtPct(k.rateM)+'</b>（整月目标 '+fmtWan(k.tgtM)+'）；'
+           + '按时间进度折算，进度目标 '+fmtWan(k.tgtMPace)+'，已完成 <b>'+fmtPct(k.rateMPace)+'</b>，'
+           + (k.gapMPace >= 0 ? '超出' : '尚差') + ' <b>'+fmtWan(Math.abs(k.gapMPace))+'</b>。';
+    } else {
+      /* 批次2：差额去掉红绿 class，让本段红绿强调不超过 2 个（环比 / 同比），其余走次级色 */
+      txt += pl+'目标达成 <b>'+fmtPct(k.rateM)+'</b>，'
+           + (gap >= 0 ? '超出' : '尚差')
+           + ' <b>'+fmtWan(Math.abs(gap))+'</b>。';
     }
-    /* 批次2：差额去掉红绿 class，让本段红绿强调不超过 2 个（环比 / 同比），其余走次级色 */
-    txt += pl+'目标达成 <b>'+fmtPct(k.rateM)+'</b>，'
-         + (gap >= 0 ? '超出' : '尚差')
-         + ' <b>'+fmtWan(Math.abs(gap))+'</b>'+ip+'。';
   }
   out.push(txt);
 
@@ -2939,8 +3027,17 @@ function s1Lines(st, k, natK){
     }
   }
   if(k.partial){
-    out.push('注意：'+k.partial.m+' 月数据可能尚未同步完整（仅为近 '+k.partial.n+' 个月均值的 '
-      + Math.round(k.partial.cur/k.partial.avg*100)+'%），达成率会偏低，建议先看上一月。');
+    var pt2 = k.partial;
+    if(pt2.curDay && pt2.avgDay){
+      /* 口径红线：当月只录到第 N 天，不能用「6 天 ÷ 整月均值」算出 16%，一律换日均对日均 */
+      out.push('注意：'+pt2.m+' 月只录到 '+pt2.day+' 日（'+pt2.day+'/'+pt2.days+' 天），当前 '
+        + fmtWan(pt2.cur)+' 折算日均 '+fmtWan(pt2.curDay)+'；近 '+pt2.n+' 个月日均 '
+        + fmtWan(pt2.avgDay)+'，本期为 '+Math.round(pt2.curDay/pt2.avgDay*100)+'%。'
+        + '同比、环比均按「同日期」对齐（只比去年 / 上月的 1–'+pt2.day+' 日），不受影响。');
+    } else {
+      out.push('注意：'+pt2.m+' 月数据可能尚未同步完整（仅为整月均值的 '
+        + Math.round(pt2.cur/pt2.avg*100)+'%），达成率会偏低，建议先看上一月。');
+    }
   }
   return out;
 }
@@ -4132,7 +4229,16 @@ function headlineConclusion(attr, basis, k){
   }
   var gap = (k.tgtM && k.rateM !== null && k.rateM !== undefined) ? (k.curM - k.tgtM) : null;
   if(gap !== null && gap < 0){
-    var txt = '距月度目标还差 <b>' + fmtWan(Math.abs(gap)) + '</b>';
+    var txt;
+    /* 当月没跑完时，「距月度目标还差 365.5 万」是拿 6 天比整月；有进度目标就改说「较进度目标」的差 */
+    if(k.gapMPace !== null && k.gapMPace !== undefined){
+      var _pp2 = k.partial || {};
+      txt = '较进度目标' + (k.gapMPace >= 0 ? '超出' : '尚差') + ' <b>' + fmtWan(Math.abs(k.gapMPace)) + '</b>'
+          + (_pp2.day ? ('（已过 ' + _pp2.day + '/' + _pp2.days + ' 天，进度目标 ' + fmtWan(k.tgtMPace)
+                        + '；整月目标 ' + fmtWan(k.tgtM) + '）') : '');
+    } else {
+      txt = '距月度目标还差 <b>' + fmtWan(Math.abs(gap)) + '</b>';
+    }
     if(dn){
       txt += '，最大缺口在 <b>' + esc(dn.name) + '</b>（<b class="down">' + fmtWanSignedF(dn.diff) + '</b>';
       var ch0 = provChHint(provChOf(attr, dn.name));
@@ -4211,7 +4317,11 @@ function diagList(st){
     var gap = k.tgtM - k.curM;
     if(gap > 0 && gap / k.tgtM >= 0.02){
       var dn0 = provs.filter(function(x){ return x.diff < 0; }).sort(function(a,b){ return a.diff - b.diff; });
-      var f1 = '达成 ' + fmtPct(k.rateM) + '，距目标还差 ' + fmtWan(gap);
+      /* 当月只录到第 N 天时「距整月目标还差 365.5 万」不可执行，改看「较进度目标差多少」 */
+      var f1 = (k.gapMPace !== null && k.gapMPace !== undefined)
+        ? ('达成 ' + fmtPct(k.rateM) + '（整月目标 ' + fmtWan(k.tgtM) + '）；按时间进度折算的进度目标 '
+           + fmtWan(k.tgtMPace) + '，' + (k.gapMPace <= 0 ? '超额 ' : '尚差 ') + fmtWan(Math.abs(k.gapMPace)))
+        : ('达成 ' + fmtPct(k.rateM) + '，距目标还差 ' + fmtWan(gap));
       if(dn0.length){
         var p0 = dn0[0], downTotal = 0;
         for(var di = 0; di < dn0.length; di++) downTotal -= dn0[di].diff;
@@ -4225,7 +4335,11 @@ function diagList(st){
           + (Math.abs(pp) < 3 ? '与进度基本同步'
              : (pp > 0 ? '领先' : '落后') + '进度 ' + Math.abs(pp).toFixed(1) + ' 个百分点');
       }
-      out.push({level:'high', title:'本月目标尚差 ' + fmtWan(gap), fact:f1, anchor:'#sec4'});
+      out.push({level:'high',
+        title: (k.gapMPace !== null && k.gapMPace !== undefined && k.gapMPace > 0)
+          ? ('较进度目标尚差 ' + fmtWan(Math.abs(k.gapMPace)))
+          : ('本月目标尚差 ' + fmtWan(gap)),
+        fact:f1, anchor:'#sec4'});
     }
   }
 
