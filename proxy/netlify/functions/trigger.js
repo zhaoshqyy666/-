@@ -76,9 +76,13 @@ exports.handler = async (event) => {
       if (jr.ok) {
         const jd = await jr.json();
         for (const job of jd.jobs || []) {
-          for (const s of job.steps || []) {
-            if (s.status !== 'queued') steps.push({ name: s.name, status: s.status, conclusion: s.conclusion });
-          }
+          // 只回业务步骤：GitHub 的 Post 收尾步骤编号是 31+，混进来会把总数撑到 18，
+          // 页面就出现「第 8/18 步」而 GitHub 上明明是第 9/15 步。重排成 1..N。
+          const raw = (job.steps || []).filter(
+            (s) => !/^Post /.test(s.name) && s.name !== 'Complete job');
+          raw.forEach((s, i) => {
+            steps.push({ n: i + 1, name: s.name, status: s.status, conclusion: s.conclusion });
+          });
         }
       }
     } catch (e) { /* 进度拿不到不影响主流程 */ }

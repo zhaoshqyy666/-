@@ -5396,7 +5396,10 @@ onDomReady(function(){
       if(s.status === 'completed') done++;
       else if(!cur) cur = s;
     }
-    return { done: done, total: steps.length, cur: cur, failed: failed };
+    /* 显示「正在跑第几步」而不是「已完成几步」：卡在抓取时 done=8 会显示成「第 8 步」，
+       而 GitHub 上明明是第 9 步，对不上就会让人以为是卡在一个已经完成的步骤上。 */
+    var curN = (cur && cur.n) ? cur.n : done;
+    return { done: done, total: steps.length, cur: cur, curN: curN, failed: failed };
   }
 
   /* 代理查状态：带服务端令牌（5000 次/小时），页面直连匿名只有 60 次/小时，
@@ -5442,14 +5445,14 @@ onDomReady(function(){
         var render = function(sp){
           var line = '正在抓取钉钉源数据…';
           if(sp && sp.cur){
-            line = '第 <b>' + sp.done + '/' + sp.total + '</b> 步 · ' + esc(stepText(sp.cur.name));
+            line = '第 <b>' + sp.curN + '/' + sp.total + '</b> 步 · ' + esc(stepText(sp.cur.name));
             /* 源表没录完时，这一步会原地等补录：给出预期，别让人以为卡死 */
             if(sp.cur.name.indexOf('抓取源数据') === 0
                && Date.now() - pollStart > 60000){
-              line += '<br><span style="opacity:.75">正在等源表补录（最多再等约 1–2 分钟）</span>';
+              line += '<br><span style="opacity:.75">正在核对源表是否录全，通常半分钟内出结论</span>';
             }
           } else if(sp){
-            line = '第 <b>' + sp.done + '/' + sp.total + '</b> 步';
+            line = '第 <b>' + sp.curN + '/' + sp.total + '</b> 步';
           }
           toastCloud(line + '<br><span style="opacity:.75">已用 ' + fmtDur(Date.now() - pollStart)
             + '，完成后自动刷新</span>', 6000);
