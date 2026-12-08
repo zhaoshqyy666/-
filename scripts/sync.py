@@ -644,17 +644,66 @@ def parse_ym(year_val, month_val, day_val=None) -> str | None:
     return f"{y:04d}-{m:02d}"
 
 
+_EXCEL_EPOCH = date(1899, 12, 30)      # Excel 日期序列号基准
+_SERIAL_LO, _SERIAL_HI = 43831, 49673   # 2020-01-01 ~ 2035-12-31，超出即不认
+
+# 「销售日期」的常见写法：2026-12-07 / 2026/12/7 / 2026年12月7日 / 12-07 / 12/7 / 7日 / 7
+_RE_DAY_FULL = re.compile(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})")
+_RE_DAY_CN = re.compile(r"\b(\d{1,2})\s*日")
+_RE_DAY_MD = re.compile(r"\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?\s*")
+_RE_DAY_BARE = re.compile(r"\s*(\d{1,2})\s*")
+
+
+def day_ok(v) -> bool:
+    """「销售日期」能否解析出具体日号（统计「按 1 号计」的行数用）。"""
+    if isinstance(v, (datetime, date)):
+        return True
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        n = int(v)
+        return (1 <= n <= 31) or (_SERIAL_LO <= n <= _SERIAL_HI)
+    s = clean_text(v)
+    if not s:
+        return False
+    m = _RE_DAY_BARE.fullmatch(s)
+    if m:
+        return 1 <= int(m.group(1)) <= 31
+    if _RE_DAY_FULL.search(s) or _RE_DAY_CN.search(s):
+        return True
+    return bool(_RE_DAY_MD.fullmatch(s))
+
+
 def parse_day(v) -> int:
-    """取「销售日期」的日号；缺失或无法解析时按 1 号（往小取，不影响「截止日」口径）。"""
+    """取「销售日期」的日号；缺失或无法解析时按 1 号（往小取，不影响「截止日」口径）。
+
+    2026-12-08 事故：运营新录入的 439 行「销售日期」只填了日号或写了「12-07」，
+    旧实现只认「2026-12-07」与「7日」两种写法，其余全部落回 1 号 ——
+    结果 12-07 仍只有 2 行，内容门禁判「最后一天没抓全」，点了更新也永远出不来板。
+    这里补齐：裸数字 7 / 月-日 12-07 / Excel 日期序列号。
+    """
     if isinstance(v, (datetime, date)):
         return v.day
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        n = int(v)
+        if 1 <= n <= 31:
+            return n
+        if _SERIAL_LO <= n <= _SERIAL_HI:
+            return (_EXCEL_EPOCH + timedelta(days=n)).day
+        return 1
     s = clean_text(v)
-    m = re.search(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})", s)
+    m = _RE_DAY_FULL.search(s)
     if m:
         d = int(m.group(3))
         if 1 <= d <= 31:
             return d
-    m = re.search(r"\b(\d{1,2})\s*日", s)
+    m = _RE_DAY_CN.search(s)
+    if m and 1 <= int(m.group(1)) <= 31:
+        return int(m.group(1))
+    m = _RE_DAY_MD.fullmatch(s)
+    if m:
+        d = int(m.group(2))
+        if 1 <= d <= 31:
+            return d
+    m = _RE_DAY_BARE.fullmatch(s)
     if m and 1 <= int(m.group(1)) <= 31:
         return int(m.group(1))
     return 1
@@ -833,6 +882,9 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
 
     rows: list[dict] = []
     skipped = 0
+    # 「销售日期」解析不出日号的行：会被按 1 号计入 → 日序列失真、门禁失明，必须留痕
+    day_miss_n = 0
+    day_miss_s: dict[str, int] = {}
     # 渠道列为空的行：(rows 下标, 省份, 物料编码, ym)，循环结束后统一回填
     blank_ch: list[tuple[int, str, str, str]] = []
     # 渠道非空行的 (ym, 省份, 物料编码, 渠道)，用于给上面那些行找归属
@@ -858,9 +910,15 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
             return raw[i] if i is not None and i < len(raw) else None
 
         ch_text = _merge_ch(clean_text(g("ch")))
+        d_num = parse_day(day_raw)
+        if not day_ok(day_raw):
+            day_miss_n += 1
+            if len(day_miss_s) < 10:
+                _k = clean_text(day_raw)[:16] or "<空>"
+                day_miss_s[_k] = day_miss_s.get(_k, 0) + 1
         rows.append({
             "ym": ym,
-            "d": parse_day(g("day")),
+            "d": d_num,
             "ch": ch_text or "未知渠道",
             "owner": clean_text(g("owner")) or "未分配",
             "prov": clean_text(g("prov")) or "未标注",
@@ -877,7 +935,8 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
     filled = _fill_blank_channel(rows, blank_ch, ch_src)
     return rows, {"rows": len(rows), "skipped": skipped, "sheet": sheet_name,
                   "ch_filled": filled, "has_prov": "prov" in idx,
-                  "prov_fallback": prov_fallback}
+                  "prov_fallback": prov_fallback,
+                  "day_fallback": day_miss_n, "day_fallback_samples": day_miss_s}
 
 
 def merge_by_priority(loaded: list[tuple[dict, list[dict]]]) -> tuple[list[dict], dict]:
@@ -1114,6 +1173,29 @@ def day_profile(rows: list[dict], cutoff: date) -> dict:
     return prof
 
 
+def log_day_diag(key: str, rows: list[dict], stats: dict, cutoff: date) -> None:
+    """把「最近 8 天各多少行 / 截止日渠道构成 / 销售日期解析失败行数」打进日志。
+
+    2026-12-08 事故排查用：只报「截止日 2 行」看不出到底是源表没录、
+    还是录了但日期列写法变了导致整批落到 1 号。三条并排看，一次就能定性。
+    """
+    prof = day_profile(rows, cutoff)
+    recent = [d for d in sorted(prof) if d <= cutoff][-8:]
+    if recent:
+        log(f"[{key}] 最近 {len(recent)} 天行数：" + "  ".join(
+            f"{d:%m-%d}={prof[d]['rows']}" for d in recent))
+    last = prof.get(cutoff)
+    if last:
+        mix = sorted(last["ch"].items(), key=lambda kv: -kv[1])[:6]
+        log(f"[{key}] 截止日 {cutoff:%m-%d} 渠道构成：" + "，".join(
+            f"{(c or '空')} {n} 行" for c, n in mix) + f"（共 {last['rows']} 行）")
+    n = int((stats or {}).get("day_fallback") or 0)
+    if n:
+        samp = (stats or {}).get("day_fallback_samples") or {}
+        log(f"[{key}] ⚠「销售日期」为空或写法不认识 {n:,} 行：这些行会被按 1 号计入，"
+            f"日序列与内容门禁都会失真；原始值：" + "，".join(f"{k}×{v}" for k, v in samp.items()))
+
+
 def partial_day_issue(rows: list[dict], cutoff: date) -> dict | None:
     """截止日「没抓全」判定：行数塌陷 or 主力渠道缺失。返回详情，None 表示正常。
 
@@ -1274,19 +1356,25 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                "rows": len(rows), "refreshed": 0, "missing_days": gaps,
                "partial_day": part, "channel_regression": reg}
         first = True
-        waited = 0.0
         budget = CONTENT_WAIT_BUDGET_SEC
+        t_loop = time.monotonic()
+
+        def _elapsed() -> float:
+            """从进入门禁循环起的墙钟耗时。
+
+            旧实现只累计 sleep 秒数，把「复制新文档 + 重导 + 重读」的 40–60 秒算作 0，
+            于是预算 120 秒实际跑了 300 秒 —— 用户看到的就是进度条卡在第 8 步五分钟。
+            """
+            return time.monotonic() - t_loop
 
         def _wait(sec: float, nth: int) -> bool:
             """在总预算内等待；返回 False 表示预算用完，不再等。"""
-            nonlocal waited
-            left = budget - waited
+            left = budget - _elapsed()
             if left < 10:
                 return False
             s = min(sec, left)
-            log(f"[{key}] 等待 {s:.0f} 秒后重试（第 {nth} 次，已等 {waited:.0f}/{budget} 秒）")
+            log(f"[{key}] 等待 {s:.0f} 秒后重试（第 {nth} 次，已用 {_elapsed():.0f}/{budget} 秒，含重导耗时）")
             time.sleep(s)
-            waited += s
             return True
 
         while True:
@@ -1361,6 +1449,7 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                 + (f"；{part2['reason']}" if part2 else "")
                 + (f"；{reg2['reason']}" if reg2 else ""))
 
+            log_day_diag(key, new_rows, _st2 if isinstance(_st2, dict) else {}, cutoff)
             # 副本是在原快照之后复制的，内容不会更旧 → 直接采用，并同步状态留痕
             before_part, before_reg = part, reg
             rows, md, gaps, part, reg = new_rows, md2, gaps2, part2, reg2
@@ -1398,12 +1487,11 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                     # 166,466 行（11-24 多多买菜 411 行）。平台物化状态会在几分钟内翻转，
                     # 所以不能「两次一致」就收工，必须在预算内继续等待 + 强制重导。
                     if (chk["refreshed"] < max(1, CONTENT_RETRIES)
-                            and waited < PARTIAL_WAIT_BUDGET_SEC):
-                        w = min(90.0, PARTIAL_WAIT_BUDGET_SEC - waited)
+                            and _elapsed() < PARTIAL_WAIT_BUDGET_SEC):
+                        w = min(90.0, PARTIAL_WAIT_BUDGET_SEC - _elapsed())
                         log(f"[{key}] 等待 {w:.0f} 秒后再强制重导"
-                            f"（已等 {waited:.0f}/{PARTIAL_WAIT_BUDGET_SEC} 秒）")
+                            f"（已用 {_elapsed():.0f}/{PARTIAL_WAIT_BUDGET_SEC} 秒，含重导耗时）")
                         time.sleep(w)
-                        waited += w
                         continue
                     break
                 # 2026-11-21 教训：副本与旧成品逐字节相同也可能是「同一份陈旧物化状态」，
@@ -1677,6 +1765,10 @@ def main() -> int:
         if not loaded:
             return None
         cutoff = resolve_cutoff(args.cutoff)
+        # 抓取后先自报「每天多少行、截止日哪些渠道、日期列有没有解析失败」，
+        # 门禁拦下时不必再猜是源表没录还是解析错位。
+        for src, rows in loaded:
+            log_day_diag(src["key"], rows, per_source.get(src["key"]) or {}, cutoff)
 
         # 【内容门禁】以导出内容的「最大销售日期」为地面真值：没到截止日就复制新文档重导。
         # 这是唯一能同时防住「jobId 复用」和「新 jobId + 旧内容」两种缓存陷阱的判据。
