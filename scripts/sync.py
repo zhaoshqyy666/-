@@ -613,6 +613,11 @@ def parse_ym(year_val, month_val, day_val=None) -> str | None:
     """
     if isinstance(month_val, (datetime, date)):
         return f"{month_val.year:04d}-{month_val.month:02d}"
+    # 2026-12-11 修复：月份列被录成 Excel 序列号（46357.0 = 2026-12-01）时必须先还原，
+    # 否则 "46357" 会被正则切成 年=6357/月=0 → 月越界 → 整行丢弃。
+    _sd = _serial_date(month_val)
+    if _sd is not None:
+        return f"{_sd.year:04d}-{_sd.month:02d}"
     y = None
     m = None
     s = clean_text(month_val)
@@ -633,6 +638,10 @@ def parse_ym(year_val, month_val, day_val=None) -> str | None:
         if isinstance(day_val, (datetime, date)):
             y = day_val.year if y is None else y
             m = day_val.month if m is None else m
+        elif _serial_date(day_val) is not None:
+            _sd = _serial_date(day_val)
+            y = _sd.year if y is None else y
+            m = _sd.month if m is None else m
         else:
             ds = clean_text(day_val)
             dm = re.search(r"(\d{4})\s*[-/.年]\s*(\d{1,2})", ds)
@@ -646,6 +655,27 @@ def parse_ym(year_val, month_val, day_val=None) -> str | None:
 
 _EXCEL_EPOCH = date(1899, 12, 30)      # Excel 日期序列号基准
 _SERIAL_LO, _SERIAL_HI = 43831, 49673   # 2020-01-01 ~ 2035-12-31，超出即不认
+
+
+def _serial_date(v):
+    """把 Excel 日期序列号（46357 / "46357.0"）还原成日期，其它返回 None。
+
+    2026-12-11 事故：源表 12 月新增行的「月份」「销售日期」被整列录成序列号数字，
+    parse_ym 拿 "46357.0" 按「四位年-月」正则切分，会切成 年=4635、月=7 → 月越界返回 None
+    → 整行按无效跳过（3,767 行 = 12-01~12-09 全部），症状是「12 月每天只剩 2~24 行、
+    总额比前一天少 100 多万」。
+    """
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        n = int(v)
+        if _SERIAL_LO <= n <= _SERIAL_HI:
+            return _EXCEL_EPOCH + timedelta(days=n)
+        return None
+    s = clean_text(v)
+    if re.fullmatch(r"\d{5}(\.0+)?", s):
+        n = int(float(s))
+        if _SERIAL_LO <= n <= _SERIAL_HI:
+            return _EXCEL_EPOCH + timedelta(days=n)
+    return None
 
 # 「销售日期」的常见写法：2026-12-07 / 2026/12/7 / 2026年12月7日 / 12-07 / 12/7 / 7日 / 7
 _RE_DAY_FULL = re.compile(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})")
@@ -664,6 +694,8 @@ def day_ok(v) -> bool:
     s = clean_text(v)
     if not s:
         return False
+    if _serial_date(s) is not None:   # 序列号字符串 "46357.0" 也算有具体日号
+        return True
     m = _RE_DAY_BARE.fullmatch(s)
     if m:
         return 1 <= int(m.group(1)) <= 31
@@ -690,6 +722,8 @@ def parse_day(v) -> int:
             return (_EXCEL_EPOCH + timedelta(days=n)).day
         return 1
     s = clean_text(v)
+    if _serial_date(s) is not None:   # 序列号字符串 "46357.0"
+        return _serial_date(s).day
     m = _RE_DAY_FULL.search(s)
     if m:
         d = int(m.group(3))
