@@ -871,6 +871,18 @@
     .filters.on{z-index:41}
     /* 常驻头部合计 105px，锚点跳转要把这段让出来，否则板块标题被压在筛选条下 */
     section{scroll-margin-top:calc(var(--topbar-h) + var(--filterbar-h) + 10px)}
+    /* 2026-12-14：热力表横滑时行头跟着走。两张表第一列都是 th（thead 是 .heat-corner、
+       tbody 是 .heat-row），原来一起滑出屏幕，滑到右边只剩一屏数字，看不出在哪个省/哪个渠道。
+       注意 .heat-wrap 有 12px 左内边距，而 sticky 的 left:0 贴的是 padding box（含 padding），
+       直接加会让首列怼到卡片边，所以把这段左内边距从容器挪到首列自己身上，视觉留白不变。 */
+    .heat-wrap{padding-left:0}
+    table.heat thead th.heat-corner,
+    table.heat tbody th.heat-row{position:sticky;left:0;z-index:2;background:#fff;
+      padding-left:12px;box-shadow:5px 0 7px -5px rgba(16,24,40,.25)}
+    table.heat thead th.heat-corner{z-index:3}
+    /* 合计 / 其余 N 省 那一行的首列必须保留自己的底色，否则整行断成「白格子 + 灰格子」 */
+    table.heat.chpv tr.heat-sum th.heat-row{background:#F6F8FB}
+    table.heat:not(.chpv) tr.heat-sum th.heat-row{background:#EAEFF6}
     .vp{gap:12px;padding:10px 12px}
     .vp-wf{flex-basis:100%}
     .pb{flex-direction:column;align-items:stretch;gap:9px}
