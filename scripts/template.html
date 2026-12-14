@@ -489,8 +489,12 @@
   .legend{display:flex;flex-wrap:wrap;gap:5px 4px;margin-top:2px;align-items:center;justify-content:flex-end}
   /* 手机上 9 个渠道会折成 3 行、把图表往下推，改成单行横滑 */
   @media (max-width:720px){
+    /* 关键：flex 子项的 min-width 默认 auto，会按 nowrap 内容的 min-content 撑到 640px，
+       于是 overflow-x:auto 不生效、整页被撑宽 160px —— 手机上左滑就出现一列空白。
+       必须显式 min-width:0 + max-width:100%，它才真的变成「内部横滑」的容器。 */
     .legend{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;justify-content:flex-start;
-      -webkit-overflow-scrolling:touch;padding-bottom:3px;scrollbar-width:none}
+      -webkit-overflow-scrolling:touch;padding-bottom:3px;scrollbar-width:none;
+      min-width:0;max-width:100%}
     .legend::-webkit-scrollbar{display:none}
     .legend button{flex:0 0 auto}
   }
@@ -839,12 +843,16 @@
     .btn-print{font-size:0;padding:0 10px;width:46px;justify-content:center;flex:none}
     .btn-print::after{content:"PDF";font-size:12px;font-weight:600;letter-spacing:.2px}
     .filters.on .ms-panel{max-height:min(330px,52vh)}
-    /* 向下滚动时顶栏滑出、筛选条顶到最上：阅读时只剩 44px 的摘要行常驻。
-       向上滚或回到顶部自动恢复，展开筛选时强制恢复（避免边选边跳）。 */
-    .topbar{transition:transform .22s ease}
-    html.nav-hide .topbar{transform:translateY(-101%)}
-    html.nav-hide .filters{top:0}
-    html.nav-hide .upd-toast{top:8px}
+    /* 2026-12-14：顶栏不再「下滑就滑走」。用户要随时能点筛选/更新，
+       滑走一次就得滑回顶部才找得到，等于把导航弄丢了。
+       现在顶栏 + 44px 筛选摘要是常驻头部（合计约 104px，占 845 屏的 12%），
+       滚动时给摘要行加投影，看得出它是浮在内容上的。 */
+    .topbar{position:sticky;top:0}
+    .topbar-in{padding:9px 14px}
+    .filters{position:sticky;top:var(--topbar-h)}
+    .filters.pinned{box-shadow:0 6px 16px rgba(24,44,84,.09)}
+    /* 吸顶头部合计 104px，锚点跳转要把这段让出来，否则板块标题被压在筛选条下 */
+    section{scroll-margin-top:calc(var(--topbar-h) + 60px)}
     .vp{gap:12px;padding:10px 12px}
     .vp-wf{flex-basis:100%}
     .pb{flex-direction:column;align-items:stretch;gap:9px}
@@ -5234,27 +5242,17 @@ onDomReady(function(){
         fsum.setAttribute('aria-expanded', 'false');
       }, true);
     }
-    var lastY = window.pageYOffset || 0;
-    /* 窄屏向下滚 → 顶栏滑出，只留 44px 筛选摘要；向上滚或回到顶部恢复。
-       展开筛选时不收（正在选条件，标题被抽走会晃眼）。
-       单独挂 scroll 而不是塞进下面的 rAF 节流：这段只做两次 class 判断，
-       反而是在 rAF 排队期间顶栏会滞后一帧才动，看着像卡了一下。 */
+    /* 顶栏常驻，不再「下滑滑走」。这里只负责给吸顶的筛选摘要加一层投影，
+       让它在内容滚上来时看着是浮起的导航，而不是正文的一行。
+       单独挂 scroll（不塞进 rAF 节流）：只做一次 class 切换，成本可忽略。 */
     window.addEventListener('scroll', function(){
-      if(window.innerWidth > 720){
-        if(document.documentElement.classList.contains('nav-hide'))
-          document.documentElement.classList.remove('nav-hide');
-        lastY = window.pageYOffset || 0;
-        return;
-      }
       var y = window.pageYOffset || document.documentElement.scrollTop || 0;
-      var hiding = document.documentElement.classList.contains('nav-hide');
-      var picking = !!(fl && fl.classList.contains('on'));
-      if(y > 180 && y > lastY + 8 && !picking){
-        if(!hiding) document.documentElement.classList.add('nav-hide');
-      } else if((y < lastY - 8 || y < 120) && hiding){
+      if(document.documentElement.classList.contains('nav-hide'))
         document.documentElement.classList.remove('nav-hide');
+      if(fl){
+        if(y > 8) fl.classList.add('pinned');
+        else fl.classList.remove('pinned');
       }
-      lastY = y;
     }, {passive:true});
     function onScroll(){
       ticking = false;
