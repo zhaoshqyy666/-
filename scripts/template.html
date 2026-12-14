@@ -22,7 +22,11 @@
     --kpi-h:136px;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);
+  /* 2026-12-14：整页禁止横滑。页面有 4 处「卡片内横滑」（渠道图例 / 走势图 / 两张热力表），
+     iOS 滑到尽头后会把横向手势链给文档，露出一列背景色，看着就是「左滑有空白」。
+     文档层直接裁掉横轴，滑到头也推不走页面；overscroll-behavior-x 再把链式滚动掐断。 */
+  html{overflow-x:hidden}
+  body{margin:0;background:var(--bg);color:var(--text);overflow-x:hidden;overscroll-behavior-x:none;
        font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
        font-size:14px;-webkit-font-smoothing:antialiased}
   .wrap{padding:0 24px 48px;max-width:1560px;margin:0 auto}
@@ -61,9 +65,13 @@
   .to-top.on{opacity:1;visibility:visible;transform:none}
   .to-top:hover{color:var(--brand);border-color:#C9D6EC}
 
-  /* ---------- 顶栏 ---------- */
-  .topbar{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);
-          border-bottom:1px solid var(--line)}
+  /* ---------- 顶栏 ----------
+     2026-12-14：原来是 rgba(255,255,255,.92)+blur 的半透明条，内容从底下透上来，
+     加上筛选栏是「带 14px 边距的圆角卡片」，滚动时正文从卡片两侧和圆角外露出来，
+     看着就是「没吸住」。改成实白 + 常驻投影，边界清清楚楚。 */
+  .topbar{position:sticky;top:0;z-index:30;background:#fff;
+          border-bottom:1px solid var(--line);
+          box-shadow:0 2px 10px rgba(16,24,40,.05)}
   /* 数据新鲜度黄条：只在「截止日落后今天 ≥2 天」时由 JS 插入 */
   .stale-bar{background:#FFF7E0;border-bottom:1px solid #F0D48A;color:#6B4A00;font-size:12.5px;
              line-height:1.5;padding:8px 24px;text-align:center}
@@ -123,7 +131,9 @@
   @media (max-width:720px){
     .btn-update .upd-txt{display:none}
     .btn-update{padding:0 10px}
-    .upd-toast{right:12px;left:12px;max-width:none;top:calc(var(--topbar-h) + 6px)}
+    /* 顶栏 + 筛选摘要常驻后，toast 要压在这两条下面，否则被顶栏盖住 */
+    .upd-toast{right:12px;left:12px;max-width:none;
+      top:calc(var(--topbar-h) + var(--filterbar-h,44px) + 8px)}
   }
   .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--down);margin-right:6px;
        vertical-align:middle;box-shadow:0 0 0 3px rgba(18,161,80,.12)}
@@ -487,6 +497,8 @@
   .dos-card .dist-note{margin-top:10px}
   .chart-top{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:4px}
   .legend{display:flex;flex-wrap:wrap;gap:5px 4px;margin-top:2px;align-items:center;justify-content:flex-end}
+  /* 卡内横滑容器：滑到尽头不把横向手势链给文档（否则 iOS 会把整页一起推走、露白） */
+  .legend,.chart-box,.heat-wrap,.tbl-scroll,.attr-col .tbl-scroll,.ms-panel{overscroll-behavior-x:contain}
   /* 手机上 9 个渠道会折成 3 行、把图表往下推，改成单行横滑 */
   @media (max-width:720px){
     /* 关键：flex 子项的 min-width 默认 auto，会按 nowrap 内容的 min-content 撑到 640px，
@@ -804,8 +816,8 @@
   }
   @media (max-width:720px){
     /* 单列堆叠：卡片高度交给内容自适应，不再强行对齐 */
-    :root{--topbar-h:61px;--kpi-h:auto}
-    .wrap{padding:0 14px 40px}
+    :root{--topbar-h:61px;--kpi-h:auto;--filterbar-h:45px}
+    .wrap{padding:12px 14px 40px}
     .topbar-in{padding:12px 14px;gap:9px}
     .kpi-grid,.kpi-grid.year{grid-template-columns:1fr}
     .kpi-grid .kpi{flex-direction:column;align-items:stretch;gap:11px}
@@ -843,16 +855,22 @@
     .btn-print{font-size:0;padding:0 10px;width:46px;justify-content:center;flex:none}
     .btn-print::after{content:"PDF";font-size:12px;font-weight:600;letter-spacing:.2px}
     .filters.on .ms-panel{max-height:min(330px,52vh)}
-    /* 2026-12-14：顶栏不再「下滑就滑走」。用户要随时能点筛选/更新，
-       滑走一次就得滑回顶部才找得到，等于把导航弄丢了。
-       现在顶栏 + 44px 筛选摘要是常驻头部（合计约 104px，占 845 屏的 12%），
-       滚动时给摘要行加投影，看得出它是浮在内容上的。 */
-    .topbar{position:sticky;top:0}
+    /* 2026-12-14（第二轮）：顶栏 + 44px 筛选摘要改成 position:fixed 常驻。
+       上一版用 sticky，视觉上「吸不住」：顶栏是半透明毛玻璃，筛选栏是带 14px 边距的圆角卡片，
+       滚动时正文从两侧缝和圆角外露出来，看着像没贴住；而且 sticky 依赖「最近的可滚动祖先」，
+       换浏览器/嵌在容器里就可能整个失效。fixed 不依赖任何祖先，永远在顶上。
+       两条都做成通栏实白（无边距、无圆角），正文不可能从旁边露出来。 */
+    body{padding-top:calc(var(--topbar-h) + var(--filterbar-h))}
+    .topbar{position:fixed;top:0;left:0;right:0;z-index:40;background:#fff;
+      box-shadow:0 1px 0 var(--line),0 3px 12px rgba(16,24,40,.06)}
     .topbar-in{padding:9px 14px}
-    .filters{position:sticky;top:var(--topbar-h)}
-    .filters.pinned{box-shadow:0 6px 16px rgba(24,44,84,.09)}
-    /* 吸顶头部合计 104px，锚点跳转要把这段让出来，否则板块标题被压在筛选条下 */
-    section{scroll-margin-top:calc(var(--topbar-h) + 60px)}
+    .filters{position:fixed;top:var(--topbar-h);left:0;right:0;z-index:39;
+      margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;
+      box-shadow:0 3px 12px rgba(16,24,40,.06)}
+    /* 展开筛选面板时要压在正文和表格 sticky 表头之上 */
+    .filters.on{z-index:41}
+    /* 常驻头部合计 105px，锚点跳转要把这段让出来，否则板块标题被压在筛选条下 */
+    section{scroll-margin-top:calc(var(--topbar-h) + var(--filterbar-h) + 10px)}
     .vp{gap:12px;padding:10px 12px}
     .vp-wf{flex-basis:100%}
     .pb{flex-direction:column;align-items:stretch;gap:9px}
@@ -918,6 +936,9 @@
     .topbar,.filters,.upd-toast,.btn-update,.btn-print,.btn-reset,.filter-hint,.tip-box,
     .offline-badge,.secjump,.to-top,.btn-export,.tbl-more,.sj-panel,.ms-panel{display:none!important}
     body{background:#fff;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+    /* 手机上顶栏/筛选条是 fixed 常驻，body 靠 padding-top 让位；打印时它们都隐藏了，
+       这段留白必须清掉，否则 PDF 第一页顶部空 106px */
+    body{padding-top:0!important}
     *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
     .wrap{padding:0;max-width:none}
     /* 首屏页眉：LOGO + 标题 + 数据截止/生成时间，A3 横向第一页顶端 */
