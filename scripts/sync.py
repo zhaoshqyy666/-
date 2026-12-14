@@ -1908,9 +1908,14 @@ def main() -> int:
                                  "partial_day_unresolved", "channel_regression_warn"):
         content_watch["suspect"] = True
         content_watch["partial_day"] = db_chk.get("partial_day")
+        # 2026-12-14：内容明明已经到截止日（12-13），这里却照模板写「未达截止日」，
+        # 日志自相矛盾。按实际到没到分开说，只有真的落后才提「未达」。
+        _md, _cut = db_chk.get("max_date"), db_chk.get("cutoff")
+        _head = (f"导出内容最新销售日 {_md or '—'}，已到截止日 {_cut}"
+                 if _md and _cut and str(_md) >= str(_cut) else
+                 f"导出内容最新销售日 {_md or '—'}，未达截止日 {_cut}")
         content_watch["reason"] = (
-            f"导出内容最新销售日 {db_chk.get('max_date') or '—'}，未达截止日 "
-            f"{db_chk.get('cutoff')}；已复制新文档强制重导 {db_chk.get('refreshed')} 次，"
+            f"{_head}；已复制新文档强制重导 {db_chk.get('refreshed')} 次，"
             f"结论 {db_chk.get('verdict')}"
             + (f"；导出成品时间 {content_watch.get('artifact_time')}"
                f"（{content_watch.get('artifact_age_min')} 分钟前），疑似导出通道卡在旧物化状态"
