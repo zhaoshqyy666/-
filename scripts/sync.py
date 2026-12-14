@@ -1565,11 +1565,18 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                     break
                 # 原任务 + 新副本两份独立快照结论一致 → 不是缓存问题
                 gap_now = (cutoff - md2).days if md2 else None
-                if (WAIT_FOR_YESTERDAY and gap_now == 1 and not gaps2
+                # 2026-12-14 事故：源表 10:04 刚录完、10:05 点按钮，导出还是 02:10 的快照
+                # （副本重导也没换内容），而当时「缺整天」还会走 else 立刻判 day_gap_confirmed，
+                # 页面显示成功、数据一动不动 —— 等于白点一次。
+                # 判定「缺整天」和「只差 1 天」本质是同一件事：源表可能刚录完、钉钉还没重新物化。
+                # 所以两种都进等待重导，只有预算用完才下结论。
+                if (gap_now is not None and 0 < gap_now <= 2
                         and chk["refreshed"] < max(1, CONTENT_RETRIES)):
                     wait = CONTENT_RETRY_WAIT[min(chk["refreshed"] - 1,
                                                   len(CONTENT_RETRY_WAIT) - 1)]
-                    log(f"[{key}] 两份快照都只到 {md2}，源表尚未录入 {cutoff}；只差 1 天")
+                    log(f"[{key}] 两份快照都停在 {md2}（缺 {gap_now} 天"
+                        + (f"，含整天缺 {','.join(map(str, gaps2))} 日" if gaps2 else "")
+                        + "）：源表可能刚录完、钉钉还没重新物化，先等再重导")
                     if not _wait(wait, chk["refreshed"] + 1):
                         chk.setdefault("verdict", "source_lag_confirmed")
                         log(f"[{key}] 等待预算 {budget} 秒已用完，判定源表尚未录入，"
