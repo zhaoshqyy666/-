@@ -1,2 +1,0 @@
-code=XPQS-BBDJ
-link=https://login.dingtalk.com/oauth2/device/verify.htm?caller=dws&callerUmt=P1gAVp5bZAUOsX39FlrOcIaFxwlIe1XRSq4IekAKKFWbvn0OHVdL5iHm0f9mmPgoxl0Vm7-7q4_8QFT5Ml21Pq6i&user_code=XPQS-BBDJ
