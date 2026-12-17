@@ -1542,6 +1542,18 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                         time.sleep(w)
                         continue
                     break
+                # 2026-12-17：内容其实已经完整（到截止日、无整天缺、最后一天不少）时，
+                # unchanged 只因渠道断崖告警在重导后仍在。这里必须直接判 channel_regression_warn
+                # 并收工，不能继续落到下方「两份快照一致 → 源表未录入」分支：gap_now=0 会被误写成
+                # source_lag_confirmed，日志出现「最新销售日=截止日却称源表尚未录入」的自相矛盾。
+                if md2 is not None and md2 >= cutoff and not gaps2:
+                    if reg2 and _reg_sig(reg2) == _reg_sig(before_reg):
+                        chk.setdefault("verdict", "channel_regression_warn")
+                        log(f"[{key}] 内容已到截止日 {cutoff} 且完整，强制重导后仍只有渠道断崖告警"
+                            f"（{reg2['reason']}）→ 告警留痕，照常出板")
+                    else:
+                        chk.setdefault("verdict", "refreshed_fresh")
+                    break
                 # 2026-11-21 教训：副本与旧成品逐字节相同也可能是「同一份陈旧物化状态」，
                 # 够不够新要看成品时间。但成品旧有两种完全不同的成因，必须分开：
                 #   a) 源表在成品之后还有编辑 → 成品缺改动 → 导出通道卡住（channel_frozen）
