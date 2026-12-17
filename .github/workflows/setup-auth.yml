@@ -1,31 +1,66 @@
 name: 初始化钉钉授权（仅首次运行一次）
 
-# 在 Actions 页面手动运行 → 日志出现设备码 → 用钉钉 App 扫码确认 →
+# 在 Actions 页面手动运行 → 设备码/授权链接会写入 main 的 auth-device.txt → 用钉钉扫码确认 →
 # 工作流把可迁移认证包(base64)打印到日志；部署程序读取后写入仓库 Secret DWS_AUTH_B64。
 # 之后日常抓取用 refresh token 自动续期，无需再扫码（到期约 1 个月，重跑本工作流即可）。
+#
+# 2026-12-17：运行中步骤的日志走 GitHub 实时流，API 读不到（404/403），内嵌浏览器里也常不渲染。
+# 因此把「设备码 + 授权链接」临时写到 auth-device.txt（登录结束或失败后自动删除），
+# 外部直接 GET 仓库文件即可读到，不再依赖 Actions 页面日志。
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # 仅用于写/删临时文件 auth-device.txt
 
 jobs:
   setup:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
       - name: 安装钉钉 CLI (dws)
         run: npm install dingtalk-workspace-cli@1.0.71
 
-      - name: 设备码登录（看日志扫码）
+      - name: 设备码登录（把链接写到 auth-device.txt 并等待扫码）
+        timeout-minutes: 14
         env:
           DWS_CONFIG_DIR: ${{ github.workspace }}/.dws-data
         run: |
+          set -uo pipefail
           mkdir -p .dws-data
-          set -o pipefail
-          node node_modules/dingtalk-workspace-cli/bin/dws.js auth login --device --no-browser 2>&1 | tee login.log
-          echo "=== 登录状态 ==="
-          node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json
+          node node_modules/dingtalk-workspace-cli/bin/dws.js auth login --device --no-browser > login.out 2>&1 &
+          LOGIN_PID=$!
+          for i in $(seq 1 30); do
+            if grep -q "authorization code:" login.out 2>/dev/null; then break; fi
+            sleep 2
+          done
+          cat login.out || true
+          CODE=$(grep -oE "authorization code: [A-Za-z0-9-]+" login.out | head -1 | awk '{print $NF}')
+          LINK=$(grep -oE "https://login\.dingtalk\.com/[^ ]+" login.out | head -1)
+          if [ -n "$CODE" ] && [ -n "$LINK" ]; then
+            printf 'code=%s\nlink=%s\n' "$CODE" "$LINK" > auth-device.txt
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git config user.name "github-actions[bot]"
+            git add auth-device.txt
+            git commit -q -m "chore: 临时设备码（扫码结束自动删除）" || true
+            for i in 1 2 3; do
+              git push -q origin HEAD:main && break
+              sleep 3
+            done
+            echo "设备码已写入 auth-device.txt：code=$CODE"
+          else
+            echo "::error::未解析到设备码，请看本步骤日志"
+          fi
+          wait $LOGIN_PID
+          RC=$?
+          echo "登录进程退出码=$RC"
+          cat login.out || true
+          exit $RC
 
       - name: 导出可迁移认证包（base64，打印到日志）
         env:
@@ -40,3 +75,17 @@ jobs:
           echo "$AUTH_B64"
           echo "===AUTH_PACKAGE_END==="
           echo "认证包长度: ${#AUTH_B64}"
+
+      - name: 清除临时设备码文件
+        if: always()
+        run: |
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git rm -q -f auth-device.txt 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -q -m "chore: 清除临时设备码" || true
+            for i in 1 2 3; do
+              git push -q origin HEAD:main && break
+              sleep 3
+            done
+          fi
