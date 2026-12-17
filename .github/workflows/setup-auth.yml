@@ -34,35 +34,32 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p .dws-data
+          : > login.out
           clean() { sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' "$1" 2>/dev/null | tr -d '\r'; }
-          # 用 script 给 CLI 一个伪终端：无 TTY 时它的轮询可能自行退出
-          script -qefc "node node_modules/dingtalk-workspace-cli/bin/dws.js auth login --device --no-browser" login.out >/dev/null 2>&1 &
-          LOGIN_PID=$!
-          for i in $(seq 1 45); do
-            if clean login.out | grep -q 'user_code='; then break; fi
-            sleep 2
-          done
-          CODE=$(clean login.out | grep -oE 'user_code=[A-Za-z0-9-]+' | head -1 | cut -d= -f2)
-          LINK=$(clean login.out | grep -oE 'https://login\.dingtalk\.com/[^ "]+' | head -1)
-          echo "解析到 code=[$CODE] link_len=${#LINK}"
-          if [ -n "$CODE" ] && [ -n "$LINK" ]; then
-            printf 'code=%s\nlink=%s\n' "$CODE" "$LINK" > auth-device.txt
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git config user.name "github-actions[bot]"
-            git add auth-device.txt
-            git commit -q -m "chore: 临时设备码（扫码结束自动删除）" || true
-            for i in 1 2 3; do
-              git push -q origin HEAD:main && break
-              sleep 3
+          # 后台看门狗：login.out 一出现 user_code= 就把设备码/链接写进仓库文件并推送（外部可直接读）
+          (
+            for i in $(seq 1 60); do
+              CODE=$(clean login.out | grep -oE 'user_code=[A-Za-z0-9-]+' | head -1 | cut -d= -f2)
+              if [ -n "$CODE" ]; then
+                LINK=$(clean login.out | grep -oE 'https://login\.dingtalk\.com/[^ "]+' | head -1)
+                printf 'code=%s\nlink=%s\n' "$CODE" "$LINK" > auth-device.txt
+                git config user.email "github-actions[bot]@users.noreply.github.com"
+                git config user.name "github-actions[bot]"
+                git add auth-device.txt
+                git commit -q -m "chore: 临时设备码（扫码结束自动删除）" || true
+                for k in 1 2 3; do git push -q origin HEAD:main && break; sleep 3; done
+                echo "设备码已写入 auth-device.txt：code=$CODE link_len=${#LINK}"
+                break
+              fi
+              sleep 2
             done
-            echo "设备码已写入 auth-device.txt：code=$CODE"
-          else
-            echo "::error::未解析到设备码，请看本步骤日志"
-          fi
-          wait $LOGIN_PID
-          RC=$?
+          ) &
+          # 前台直接跑（不加伪终端：实测 pty 下扫码成功后 CLI 不退出，会拖满超时）
+          set +e
+          node node_modules/dingtalk-workspace-cli/bin/dws.js auth login --device --no-browser 2>&1 | tee login.out
+          RC=${PIPESTATUS[0]}
           echo "登录进程退出码=$RC"
-          clean login.out | tail -40
+          clean login.out | tail -30
           exit $RC
 
       - name: 导出可迁移认证包（base64，打印到日志）
