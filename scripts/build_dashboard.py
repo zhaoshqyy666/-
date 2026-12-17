@@ -588,10 +588,12 @@ def compute_kpi(rows, targets, year: str, months, chs, ows, ly_rows=None, provs=
         prv_m = [m for m in range(months[0] - 1, 0, -1)
                  if cur.get(month_key(y, m), 0.0) > 0][:3]
         prv_tot = [cur.get(month_key(y, m), 0.0) for m in prv_m]
-        # 日均要用「各月自己的天数」折算，否则 30/31 天的月份会被拉平
-        prv_day = [t / calendar.monthrange(int(year), m)[1] for t, m in zip(prv_tot, prv_m)]
+        # 日均要用「各月自己的天数」折算，否则 30/31 天的月份会被拉平。
+        # 口径与前端 computeKPI 逐字一致：近 N 个月总销售额 ÷ 这些月的总天数（加权），
+        # 旧实现是「各月日均为 1 票做算术平均」，与前端加权结果会差几十元、两端口径不齐。
+        prv_days = sum(calendar.monthrange(int(year), m)[1] for m in prv_m)
         cur_day_avg = (cur_v / cur_day) if cur_day else None
-        avg_day = (sum(prv_day) / len(prv_day)) if prv_day else None
+        avg_day = (sum(prv_tot) / prv_days) if prv_days else None
         in_progress = bool(cur_day and dim and cur_day < dim)
         # 触发条件：月份确实没跑完（按截止日判断），或日均明显低于近 3 个月（<60%）
         if in_progress or (avg_day and cur_day_avg and cur_day_avg < 0.6 * avg_day):

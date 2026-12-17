@@ -1231,18 +1231,25 @@ def log_day_diag(key: str, rows: list[dict], stats: dict, cutoff: date) -> None:
 
 
 def partial_day_issue(rows: list[dict], cutoff: date) -> dict | None:
-    """截止日「没抓全」判定：行数塌陷 or 主力渠道缺失。返回详情，None 表示正常。
+    """最后一天「没抓全」判定：行数塌陷 or 主力渠道缺失。返回详情，None 表示正常。
 
     只看最大销售日到没到截止日是不够的（2026-11-25：11-24 到了但只有 7 行）。
     这里用「近期正常日的中位数」做基线，两个口径任一命中即判没抓全：
       - 行数 < 中位数 × DAY_ROW_RATIO
       - 某主力渠道（近期日均行数 ≥ 中位数 × DOMINANT_CH_SHARE）当天缺失或不足其日均 25%
+
+    2026-12-17 补盲区：以前只在 cutoff 当天有记录时才检查，若 cutoff（12-16）尚无记录、
+    实际最新一天（12-15）只录了 12 行，prof.get(cutoff) 为空直接 return None，门禁便漏放。
+    现在 cutoff 当天无记录时改查实际最新销售日 max(prof)，max_date 本身塌陷同样判出。
     """
     prof = day_profile(rows, cutoff)
-    today = prof.get(cutoff)
+    if not prof:
+        return None
+    target = cutoff if cutoff in prof else max(prof)
+    today = prof.get(target)
     if not today:
         return None
-    prior_days = [d for d in sorted(prof) if d < cutoff and prof[d]["rows"] >= 50][-7:]
+    prior_days = [d for d in sorted(prof) if d < target and prof[d]["rows"] >= 50][-7:]
     if len(prior_days) < 3:
         return None
     counts = sorted(prof[d]["rows"] for d in prior_days)
@@ -1266,16 +1273,17 @@ def partial_day_issue(rows: list[dict], cutoff: date) -> dict | None:
     if ratio >= DAY_ROW_RATIO and not missing:
         return None
     return {
-        "date": cutoff.isoformat(),
+        "date": target.isoformat(),
         "rows": cnt,
         "median": med,
         "ratio": round(ratio, 3),
         "missing_channels": missing,
         "window": [d.isoformat() for d in prior_days],
         "reason": (
-            f"截止日 {cutoff} 仅 {cnt} 行，近 {len(prior_days)} 天中位数 {med} 行"
+            f"最新销售日 {target} 仅 {cnt} 行，近 {len(prior_days)} 天中位数 {med} 行"
             f"（{ratio:.0%}）"
             + (f"；缺主力渠道 {','.join(missing)}" if missing else "")
+            + (f"；截止日 {cutoff} 尚无记录" if target != cutoff else "")
         ),
     }
 
@@ -1430,6 +1438,8 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                 reason = "内容里没有可解析日期"
             elif md < cutoff:
                 reason = f"最新销售日 {md} 比截止日 {cutoff} 少 {(cutoff - md).days} 天"
+                if part:
+                    reason += f"；且 {part['reason']}"
             elif gaps:
                 reason = f"{cutoff:%Y-%m} 缺 {','.join(map(str, gaps))} 日整天记录"
             elif part:
@@ -1493,6 +1503,9 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
             snap = xlsx_snapshot_time(DATA_DIR / src["file"])
             if snap:
                 st["snapshot_time"] = snap.strftime("%Y-%m-%d %H:%M:%S")
+                # 强制重导已经换了新快照：更新成品时间，避免后续日志/留痕还拿首轮旧成品的时间
+                st["artifact_time"] = st["snapshot_time"]
+                st["artifact_age_min"] = 0.0
             p = DATA_DIR / src["file"]
             if p.exists():
                 st["size"] = p.stat().st_size
@@ -1507,6 +1520,7 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                              for d in (x or {}).get("dropped", []))
 
             unchanged = (md2 == before_md and gaps2 == before_gaps
+                         and (part2 or {}).get("date") == (before_part or {}).get("date")
                          and (part2 or {}).get("rows") == (before_part or {}).get("rows")
                          and (part2 or {}).get("missing_channels") == (before_part or {}).get("missing_channels")
                          and _reg_sig(reg2) == _reg_sig(before_reg))
