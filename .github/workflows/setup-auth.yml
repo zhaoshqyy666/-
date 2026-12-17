@@ -32,14 +32,16 @@ jobs:
         env:
           DWS_CONFIG_DIR: ${{ github.workspace }}/.dws-data
         run: |
+          # 关键：Actions 默认 bash -e，后台看门狗里 grep 无匹配会直接把整个子 shell 杀掉（实测没写出文件）
+          set +e
           set -uo pipefail
           mkdir -p .dws-data
           : > login.out
           clean() { sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' "$1" 2>/dev/null | tr -d '\r'; }
           # 后台看门狗：login.out 一出现 user_code= 就把设备码/链接写进仓库文件并推送（外部可直接读）
           (
-            for i in $(seq 1 60); do
-              CODE=$(clean login.out | grep -oE 'user_code=[A-Za-z0-9-]+' | head -1 | cut -d= -f2)
+            for i in $(seq 1 90); do
+              CODE=$(clean login.out | grep -oE 'user_code=[A-Za-z0-9-]+' | head -1 | cut -d= -f2 || true)
               if [ -n "$CODE" ]; then
                 LINK=$(clean login.out | grep -oE 'https://login\.dingtalk\.com/[^ "]+' | head -1)
                 printf 'code=%s\nlink=%s\n' "$CODE" "$LINK" > auth-device.txt
