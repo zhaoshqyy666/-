@@ -1,2 +1,0 @@
-code=QPPL-XTTF
-link=https://login.dingtalk.com/oauth2/device/verify.htm?caller=dws&callerUmt=P1gA1E6XkV8Mwbrglxt17pHjejlDSe8Hl5Ag8NLmJ8TafMrpnH3KHg4ks5zU2K8sfljo9Zmf-jJ4F47HCHe0e2Gj&user_code=QPPL-XTTF
