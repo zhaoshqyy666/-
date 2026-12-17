@@ -1,2 +1,0 @@
-code=MDZH-JVJQ
-link=https://login.dingtalk.com/oauth2/device/verify.htm?caller=dws&callerUmt=P1gAuV23vvWUk4nUe3WmDWk-DLDK4PQ0Op86lBbA8Wk6anp7pfsj6BeZv4kfcRHYgUfkAq_k0rNobHd4aTD5KMJt&user_code=MDZH-JVJQ
