@@ -191,6 +191,14 @@ jobs:
             echo "::warning::缺少 SECRET_WRITER_PAT，跳过认证包回写（下次运行可能因 token 轮换而失败）"
             exit 0
           fi
+          # 2026-12-17 事故：本步骤 if: always()，抓取失败（授权已失效）时仍会导出并把失效包
+          # 写回 Secret，覆盖掉上一次成功回写的有效包 → 之后所有运行都报「旧版登录态无法刷新」。
+          # 先问一次登录态：只有 authenticated 才允许回写，否则保留原包。
+          STATUS_JSON=$(node node_modules/dingtalk-workspace-cli/bin/dws.js auth status -f json 2>/dev/null || true)
+          if ! printf '%s' "$STATUS_JSON" | grep -q '"authenticated": true'; then
+            echo "::warning::当前登录态无效，跳过认证包回写（避免用失效包覆盖上一次有效包）"
+            exit 0
+          fi
           EXPORT_OUT=$(node node_modules/dingtalk-workspace-cli/bin/dws.js auth export --base64 2>/tmp/export_err.txt) || true
           AUTH_B64=$(printf '%s' "$EXPORT_OUT" | tr -d '\n\r ')
           echo "导出字节数=${#AUTH_B64}"
