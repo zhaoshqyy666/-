@@ -7,6 +7,7 @@ name: 初始化钉钉授权（仅首次运行一次）
 # 2026-12-17：运行中步骤的日志走 GitHub 实时流，API 读不到（404/403），内嵌浏览器里也常不渲染。
 # 因此把「设备码 + 授权链接」临时写到 auth-device.txt（登录结束或失败后自动删除），
 # 外部直接 GET 仓库文件即可读到，不再依赖 Actions 页面日志。
+# 注意：dws 输出是中文（「授权码: XXXX-XXXX」）且带 ANSI 颜色/CR，解析一律先剥色再按 user_code= 取。
 on:
   workflow_dispatch:
 
@@ -16,7 +17,7 @@ permissions:
 jobs:
   setup:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 22
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -27,21 +28,23 @@ jobs:
         run: npm install dingtalk-workspace-cli@1.0.71
 
       - name: 设备码登录（把链接写到 auth-device.txt 并等待扫码）
-        timeout-minutes: 14
+        timeout-minutes: 16
         env:
           DWS_CONFIG_DIR: ${{ github.workspace }}/.dws-data
         run: |
           set -uo pipefail
           mkdir -p .dws-data
-          node node_modules/dingtalk-workspace-cli/bin/dws.js auth login --device --no-browser > login.out 2>&1 &
+          clean() { sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' "$1" 2>/dev/null | tr -d '\r'; }
+          # 用 script 给 CLI 一个伪终端：无 TTY 时它的轮询可能自行退出
+          script -qefc "node node_modules/dingtalk-workspace-cli/bin/dws.js auth login --device --no-browser" login.out >/dev/null 2>&1 &
           LOGIN_PID=$!
-          for i in $(seq 1 30); do
-            if grep -q "authorization code:" login.out 2>/dev/null; then break; fi
+          for i in $(seq 1 45); do
+            if clean login.out | grep -q 'user_code='; then break; fi
             sleep 2
           done
-          cat login.out || true
-          CODE=$(grep -oE "authorization code: [A-Za-z0-9-]+" login.out | head -1 | awk '{print $NF}')
-          LINK=$(grep -oE "https://login\.dingtalk\.com/[^ ]+" login.out | head -1)
+          CODE=$(clean login.out | grep -oE 'user_code=[A-Za-z0-9-]+' | head -1 | cut -d= -f2)
+          LINK=$(clean login.out | grep -oE 'https://login\.dingtalk\.com/[^ "]+' | head -1)
+          echo "解析到 code=[$CODE] link_len=${#LINK}"
           if [ -n "$CODE" ] && [ -n "$LINK" ]; then
             printf 'code=%s\nlink=%s\n' "$CODE" "$LINK" > auth-device.txt
             git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -59,7 +62,7 @@ jobs:
           wait $LOGIN_PID
           RC=$?
           echo "登录进程退出码=$RC"
-          cat login.out || true
+          clean login.out | tail -40
           exit $RC
 
       - name: 导出可迁移认证包（base64，打印到日志）
