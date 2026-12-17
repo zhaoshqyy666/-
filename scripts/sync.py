@@ -1932,10 +1932,13 @@ def main() -> int:
         "doc_last_edit": db_status.get("doc_modify_time"),
         "channel_regression": db_chk.get("channel_regression"),
     }
-    # 只有「刷了还是拿不到 / 刷新失败」才算可疑；两份独立快照一致说明源表确实没录，不算抓取问题
+    # 只有「刷了还是拿不到 / 刷新失败」才算可疑；两份独立快照一致说明源表确实没录，不算抓取问题。
+    # channel_regression_warn 单独处理：它只是某渠道较上月同期骤降的业务告警（如淘宝农场源表
+    # 11-15 起未录），内容已到截止日且完整；若置 suspect=True，build_dashboard 会挂出
+    # 「本次抓取可能未取到源表最新数据 / 本页可能缺少最近一两天」的假警报。
     if db_chk.get("verdict") in ("lag_unverified", "refresh_failed", "refresh_read_failed",
                                  "refresh_empty", "source_lag_partial", "channel_frozen",
-                                 "partial_day_unresolved", "channel_regression_warn"):
+                                 "partial_day_unresolved"):
         content_watch["suspect"] = True
         content_watch["partial_day"] = db_chk.get("partial_day")
         # 2026-12-14：内容明明已经到截止日（12-13），这里却照模板写「未达截止日」，
@@ -1951,6 +1954,10 @@ def main() -> int:
                f"（{content_watch.get('artifact_age_min')} 分钟前），疑似导出通道卡在旧物化状态"
                if db_chk.get("verdict") == "channel_frozen" else ""))
         log(f"⚠ [database] 内容门禁未通过：{content_watch['reason']}")
+    elif db_chk.get("verdict") == "channel_regression_warn":
+        _reg_r = ((db_chk.get("channel_regression") or {}).get("reason") or "")
+        log(f"[database] 内容门禁：渠道级断崖告警（{_reg_r}）；内容已到截止日且完整，"
+            "仅告警留痕、照常出板（不置 suspect）")
     elif db_chk.get("verdict") == "source_lag_confirmed":
         log(f"[database] 内容门禁：源表尚未录入 {db_chk.get('cutoff')}"
             f"（最新销售日 {db_chk.get('max_date')}；源表最后编辑 "
