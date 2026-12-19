@@ -1342,23 +1342,32 @@ function pmSource(months){
   /* 年度窗口的「上一期」整段落在去年，同样要按当期归属人改写，
      否则选了责任人环比全空、同比却有数，两栏对不上 */
   if(!CUT || !CUT.ym) return scopeLyOwner(ROWS);
-  var ms = (months && months.length) ? months.slice().sort(function(a,b){return a-b;}) : ALL_MONTHS;
-  var n = ms[ms.length-1] - ms[0] + 1;
-  if(PM_KEY === n) return PM_ROWS;
-  var ym = shiftYm(CUT.ym, n), blk = PREV_CUTS[ym], i, out = [];
-  PM_KEY = n;
+  var ms = (months && months.length) ? months.slice().sort(function(a,b){return a-b;}) : ALL_MONTHS.slice();
+  var align = alignedPrevYm(ms, CUT);
+  var key = align || '__none__';
+  if(PM_KEY === key) return PM_ROWS;
+  var out = [], i;
+  PM_KEY = key;
+  if(!align){ PM_ROWS = scopeLyOwner(ROWS); return PM_ROWS; }
+  var blk = PREV_CUTS[align];
+  if(!blk && align === (CUT.ly || '') && CUT.mode === 'daily' && CUT.rows && CUT.rows.length){
+    var cutR = decodeRows(CUT.rows);
+    for(i=0;i<ROWS.length;i++){ if(ROWS[i].ym !== align) out.push(ROWS[i]); }
+    for(i=0;i<cutR.length;i++){ cutR[i].ym = align; out.push(cutR[i]); }
+    PM_ROWS = scopeLyOwner(out); return PM_ROWS;
+  }
   if(!blk){ PM_ROWS = scopeLyOwner(ROWS); return PM_ROWS; }
-  for(i=0;i<ROWS.length;i++){ if(ROWS[i].ym !== ym) out.push(ROWS[i]); }
+  for(i=0;i<ROWS.length;i++){ if(ROWS[i].ym !== align) out.push(ROWS[i]); }
   if(blk.mode === 'daily' && blk.rows && blk.rows.length){
     var cut = decodeRows(blk.rows), j;
-    for(j=0;j<cut.length;j++){ cut[j].ym = ym; out.push(cut[j]); }
+    for(j=0;j<cut.length;j++){ cut[j].ym = align; out.push(cut[j]); }
     PM_ROWS = scopeLyOwner(out); return PM_ROWS;
   }
   var k = (blk.day||0) / (blk.daysInMonth||30);
   if(!(k > 0) || k >= 1){ PM_ROWS = scopeLyOwner(ROWS); return PM_ROWS; }
   for(i=0;i<ROWS.length;i++){
     var x = ROWS[i];
-    if(x.ym !== ym) continue;
+    if(x.ym !== align) continue;
     out.push({ym:x.ym, ch:x.ch, ow:x.ow, pv:x.pv, ca:x.ca, it:x.it, rg:x.rg,
               s:x.s*k, v:x.v*k});
   }
@@ -1433,6 +1442,7 @@ function fmtAmt(v){
 }
 function fmtWanSigned(v){
   if(v === null || v === undefined) return '—';
+  if(Math.abs(v) < 0.5) return '0';
   var t = fmtWan(Math.abs(v));
   return (v > 0 ? '+' : (v < 0 ? '-' : '')) + t;
 }
@@ -1444,6 +1454,7 @@ function fmtWanF(v){
 }
 function fmtWanSignedF(v){
   if(v === null || v === undefined) return '—';
+  if(Math.abs(v) < 500) return '0.0万';
   var t = fmtWanF(Math.abs(v));
   return (v > 0 ? '+' : (v < 0 ? '-' : '')) + t;
 }
@@ -1523,14 +1534,37 @@ function monthsOf(st){ return (st.months && st.months.length) ? st.months.slice(
 /* 上一期＝所选区间整体前移等长月份
    单月 -> 上月；全年 -> 上一年全年；9、10月 -> 7、8月
    返回 [{py:1, m}] 表示落在上一年 */
+function isContiguousMonths(ms){
+  for(var i=1;i<ms.length;i++){ if(ms[i] !== ms[i-1]+1) return false; }
+  return true;
+}
 function prevWindow(months){
-  var minM = months[0], maxM = months[months.length-1], n = maxM - minM + 1;
+  var ms = (months || []).slice().sort(function(a,b){ return a-b; });
+  if(!ms.length) return [];
   var out = [];
-  for(var i=0;i<n;i++){
-    var m = minM - n + i;
-    out.push(m <= 0 ? {py:1, m:12+m} : {py:0, m:m});
+  if(isContiguousMonths(ms)){
+    var minM = ms[0], maxM = ms[ms.length-1], n = maxM - minM + 1;
+    for(var i=0;i<n;i++){
+      var m = minM - n + i;
+      out.push(m <= 0 ? {py:1, m:12+m} : {py:0, m:m});
+    }
+    return out;
+  }
+  /* 非连续勾选（如只勾 3 月+7 月）：逐月回看一个月，不能拿跨度 5 个月的整段来比 */
+  for(var j=0;j<ms.length;j++){
+    var m2 = ms[j];
+    out.push(m2 === 1 ? {py:1, m:12} : {py:0, m:m2-1});
   }
   return out;
+}
+/* 环比按日截断作用在哪个月：连续窗口＝cut.ym 前移窗口长度；非连续＝勾了截止月时看上月 */
+function alignedPrevYm(months, cut){
+  if(!cut || !cut.ym) return null;
+  var ms = (months && months.length) ? months.slice().sort(function(a,b){ return a-b; }) : ALL_MONTHS.slice();
+  if(!ms.length) return null;
+  if(isContiguousMonths(ms)) return shiftYm(cut.ym, ms[ms.length-1] - ms[0] + 1);
+  var cm = +String(cut.ym).slice(5,7);
+  return ms.indexOf(cm) >= 0 ? shiftYm(cut.ym, 1) : null;
 }
 
 /* ---------------- KPI ---------------- */
@@ -1572,7 +1606,7 @@ function computeKPI(st){
   /* 环比是否真的用到了「按日对齐」的上一期（只有该月落在环比窗口里才生效） */
   var momAligned = false, momPrevDay = null, momPrevYm = null;
   if(CUT && CUT.ym){
-    var alignedYm = shiftYm(CUT.ym, months[months.length-1] - months[0] + 1);
+    var alignedYm = alignedPrevYm(months, CUT);
     for(var qi=0;qi<pw.length;qi++){
       if((pw[qi].py ? ymKey(y-1,pw[qi].m) : ymKey(y,pw[qi].m)) === alignedYm){
         var blk = PREV_CUTS[alignedYm];
@@ -1668,7 +1702,8 @@ function computeKPI(st){
   var _cutDay = (CUT && CUT.day) ? CUT.day : null;
   var _cutDim = (CUT && CUT.daysInMonth) ? CUT.daysInMonth : null;
   var _inProgress = !!(_cutDay && _cutDim && _cutDay < _cutDim);
-  if(latestM && months.length === 1 && months[0] === latestM){
+  if(latestM && months.length === 1 && months[0] === latestM
+     && CUT && CUT.ym === ymKey(y, months[0])){
     var curV = cur[ymKey(y, months[0])] || 0;
     var prv = [], prvM = [];
     for(var pm=months[0]-1; pm>=1; pm--){
@@ -1695,9 +1730,18 @@ function computeKPI(st){
      只给 18.8% 会被读成「本月崩了」，进度口径才看得出「其实基本同步」。 */
   var _paceM = periodPace(y, months);
   var tgtMPace = (tgtM && _paceM && _paceM > 0 && _paceM < 1) ? tgtM * _paceM : null;
+  /* 筛省份时目标是全国口径：头条改报「占全国」，不拿省内额比全国目标 */
+  var provScoped = !!(st.provs && st.provs.length), natCurM = null, provShare = null;
+  if(provScoped){
+    var nMap = monthMap(filterRows(st.year, st.chs, st.ows, []));
+    natCurM = 0;
+    for(var nw=0; nw<months.length; nw++) natCurM += nMap[ymKey(y, months[nw])] || 0;
+    provShare = natCurM > 0 ? curM / natCurM : null;
+  }
 
   return {
     months: months, all: all, maxM: maxM,
+    provScoped: provScoped, natCurM: natCurM, provShare: provShare,
     curM: curM, prevM: prevM, lastY: lastY,
     tgtM: tgtM, tgtYear: tgtYear,
     tgtMPace: tgtMPace,
@@ -1765,9 +1809,9 @@ function vpStrip(k, label){
       + bar(start, len, cls) + '</span>'
       + '<em class="' + cls + '">' + txt + '</em></div>';
   }
-  var verdict = (vb.vol > 0 && vb.price < 0) ? '量增价减：增长靠走量，价格在失血'
+  var verdict = (vb.vol > 0 && vb.price < 0) ? '量增价减：增长由销量驱动，均价回落'
               : (vb.vol > 0 && vb.price > 0) ? '量价齐升'
-              : (vb.vol < 0 && vb.price > 0) ? '价增量减：靠提价撑住' : '量价齐跌';
+              : (vb.vol < 0 && vb.price > 0) ? '价增量减：销售额靠均价提升' : '量价齐跌';
   var rows = row('量效应', 0, vb.vol, vb.vol >= 0 ? 'up' : 'down', fmtWanSignedF(vb.vol),
                  '销量 ' + Math.round(vb.q0).toLocaleString() + ' → ' + Math.round(vb.q).toLocaleString() + ' 件')
     + row('价效应', Math.min(vb.vol, vb.vol + vb.price), vb.price, vb.price >= 0 ? 'up' : 'down',
@@ -1840,7 +1884,7 @@ function vanishRows(st, key, ignoreCh){
     out.push({name:k2, s:0, share:0, mom:null, yoy:null, dYoy:-last[k2], dMom:null,
               last:last[k2], prev:0, gone:true});
   }
-  out.sort(function(x,y){ return x.dYoy - y.dYoy; });
+  out.sort(function(x,y){ return (x.dYoy-y.dYoy) || (x.name<y.name?-1:(x.name>y.name?1:0)); });
   return out;
 }
 /* 价格带结构：均价降 4.8% 到底是「全线降价」还是「贵的卖少了」 */
@@ -2016,6 +2060,14 @@ function ownerStrip(st){
     }));
   }
   if(!list.length && !muted.length) return '';
+  /* 达成率分母覆盖「全部在岗责任人」，不能等 slice(0,8) 之后再求和：
+     否则第 9 人之后的目标被丢掉，预渲染与 JS 会打架。 */
+  var tgtSum = 0;
+  if(sel.length){
+    for(var tk in tmap){ if(sel.indexOf(tk) >= 0) tgtSum += tmap[tk]; }
+  }else{
+    for(var tr=0;tr<list.length;tr++) tgtSum += (tmap[list[tr].name] || 0);
+  }
   list = list.slice(0, 8);
   var items = list.map(function(r){
     var t = tmap[r.name] || 0;
@@ -2024,14 +2076,7 @@ function ownerStrip(st){
             nshare: (natS && nat > 0) ? r.s / nat : null,
             on: sel.indexOf(r.name) >= 0};
   });
-  /* 达成率分母只算当前口径内的人：多选合计才与「合计」那一行对得上。
-     分母取自全量 tmap 而不是 items，避免第 9 名之后的人目标被 slice 掉。 */
-  var tgtSum = 0;
-  if(sel.length){
-    for(var tk in tmap){ if(sel.indexOf(tk) >= 0) tgtSum += tmap[tk]; }
-  }else{
-    for(var q=0;q<items.length;q++) tgtSum += items[q].t;
-  }
+  /* 达成率分母只算当前口径内的人：多选合计才与「合计」那一行对得上。 */
   var rateAll = tgtSum > 0 ? dcur.total / tgtSum : null;
   var natRate = (pvScoped && natTot > 0) ? dcur.total / natTot : null;
   var sumHead = sel.length
@@ -2170,6 +2215,7 @@ function renderP1(st){
 
   var rng = k.all ? (st.year + ' 年 · 全年')
           : (k.months.length === 1 ? (st.year + ' 年 · ' + pr) : (st.year + ' 年 · ' + pr + '合计'));
+  var tgtWord = k.all ? '全年目标' : (k.months.length === 1 ? '月度目标' : '区间目标');
   var h = '';
 
   /* ============ 第一行：月度数据 ============ */
@@ -2188,17 +2234,17 @@ function renderP1(st){
     if(k.tgtMPace){
       /* 当月没跑完：同时给「进度目标」与「较进度目标的差」，否则 -365.5 万会被读成本月崩了 */
       var _p1 = k.partial || {};
-      h += '<span>月度目标 <b>'+fmtWan(k.tgtM)+'</b></span>'
+      h += '<span>'+tgtWord+' <b>'+fmtWan(k.tgtM)+'</b></span>'
          + '<span>进度目标 <b>'+fmtWan(k.tgtMPace)+'</b>'
          + (_p1.day ? ('（'+_p1.day+'/'+_p1.days+' 天）') : '') + '</span>'
          + '<span>较进度目标 <b class="'+dirCls(k.gapMPace)+'">'+fmtWanSignedF(k.gapMPace)+'</b></span>';
     } else {
       var d1 = k.curM - k.tgtM;
-      h += '<span>月度目标 <b>'+fmtWan(k.tgtM)+'</b></span>'
+      h += '<span>'+tgtWord+' <b>'+fmtWan(k.tgtM)+'</b></span>'
          + '<span>差额 <b class="'+dirCls(d1)+'">'+fmtWanSignedF(d1)+'</b></span>';
     }
   }else{
-    h += '<span><i class="pill na">未配置月度目标</i></span>';
+    h += '<span><i class="pill na">未配置'+tgtWord.replace("目标","")+'目标</i></span>';
   }
   h += '</div></div>';
 
@@ -2236,7 +2282,7 @@ function renderP1(st){
     h += '<span>时间进度 <b>'+fmtPct(k.paceM)+'</b></span>';
     /* 当月没跑完时 18.8% 这个绝对数会被读成崩了，补一条同尺度的「按进度折算」 */
     if(k.rateMPace !== null && k.rateMPace !== undefined){
-      h += '<span data-tip="整月目标 '+fmtWan(k.tgtM)+' × 时间进度 '+fmtPct(k.paceM)
+      h += '<span data-tip="'+tgtWord+' '+fmtWan(k.tgtM)+' × 时间进度 '+fmtPct(k.paceM)
          + ' = 进度目标 '+fmtWan(k.tgtMPace)+'">按进度折算 <b>'+fmtPct(k.rateMPace)+'</b></span>';
     } else {
       h += '<span>'+(pp>=0?'领先':'落后')+'时间进度 <b>'+Math.abs(pp).toFixed(1)+'pt</b></span>';
@@ -2629,7 +2675,7 @@ function chartSVG(st){
     sub = '全年累计 '+fmtWan(sumCur)+'　·　单位：万元　·　点击图例里的渠道名＝只看该渠道（下方各板块同步切换）';
   }
 
-  return sumBox(s2Lines(totals, monthsOf(st), computeKPI(st)), '走势解读')
+  return sumBox(s2Lines(totals, monthsOf(st), computeKPI(st), st.year), '走势解读')
     + '<div class="card chart-card">'
     + '<div class="chart-top"><div><div style="font-size:13px;font-weight:600">'+title+'</div>'
     + '<div style="font-size:12px;color:#66738A;margin-top:3px">'+sub+'</div></div>'
@@ -2662,7 +2708,8 @@ function renderDaily(st){
   var cutDay = +CUT.day || 0;
   if(cutDay <= 0) return '';
   var mon = +dl.ym.slice(5,7);
-  if(st.months.length === 1 && st.months[0] !== mon) return '';
+  if(String(dl.ym).slice(0,4) !== String(st.year)) return '';
+  if(st.months.length && st.months.indexOf(mon) < 0) return '';
   if(st.provs.length) return '';
 
   var dim = +dl.daysInMonth || 30, vals = [], d, v, o, ci;
@@ -2736,18 +2783,21 @@ function renderDaily(st){
       + '（'+(dlt2 >= 0 ? '+' : '−')+fmtWan(Math.abs(dlt2))+'/天，'+n+' 天里有 '+above+' 天达标）';
   }
   if(cutDay < dim){
-    /* 不能一律写「27–30 日源表未录入」：29、30 是未来日期，根本没到 */
-    var nowD = new Date(), ymd = nowD.getFullYear() + '-' + ('0'+(nowD.getMonth()+1)).slice(-2);
+    /* 不能一律写「27–30 日源表未录入」：29、30 是未来日期，根本没到。
+       按北京时间算「今天」，海外时区打开也不会差一天。 */
+    var bj = new Date(Date.now() + 8*3600*1000);
+    var ymd = bj.getUTCFullYear() + '-' + ('0'+(bj.getUTCMonth()+1)).slice(-2);
+    function dr(a,b){ return a === b ? (a+' 日') : (a+'–'+b+' 日'); }
     if(ymd === dl.ym){
-      var should = Math.min(nowD.getDate() - 1, dim);
+      var should = Math.min(bj.getUTCDate() - 1, dim);
       if(should > cutDay){
-        note += '；' + (cutDay+1) + '–' + should + ' 日源表未录入';
-        note += (dim > should ? '，' + (should+1) + '–' + dim + ' 日尚未到，均不计入' : '，不计入');
+        note += '；' + dr(cutDay+1, should) + '源表尚无记录';
+        note += (dim > should ? '，' + dr(should+1, dim) + '尚未到，均不计入' : '，不计入');
       }else{
-        note += '；' + (should+1) + '–' + dim + ' 日尚未到，不计入';
+        note += '；' + dr(should+1, dim) + '尚未到，不计入';
       }
     }else{
-      note += '；' + (cutDay+1) + '–' + dim + ' 日无数据，不计入';
+      note += '；' + dr(cutDay+1, dim) + '暂无数据，不计入';
     }
   }
   note += '。';
@@ -2832,7 +2882,8 @@ function dimRows(st, key, ignoreCh){
       dMom: hasPrev ? (c-p) : null,
       last: l, prev: p
     };
-  }).sort(function(a,b){ return b.s - a.s; });
+  });
+  list.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : (a.name > b.name ? 1 : 0)); });
   return {list: list, total: total};
 }
 
@@ -3006,6 +3057,8 @@ function pickDelta(series, dir){
 
 function s1Lines(st, k, natK){
   var pl = periodLabel(st), out = [];
+  var _msN = monthsOf(st);
+  var tgtLbl = _msN.length === 12 ? '全年目标' : (_msN.length === 1 ? '整月目标' : '区间目标');
   /* 筛省份时目标仍是全国口径：不写达成率，改写「占全国比重」（与 KPI 卡一致） */
   var shareM1 = (natK && natK.curM > 0) ? k.curM / natK.curM : null;
   var shareY1 = (natK && natK.acc > 0) ? k.acc / natK.acc : null;
@@ -3029,7 +3082,7 @@ function s1Lines(st, k, natK){
       /* 当月没跑完：拿 6 天比 450 万整月目标，差额 -365.5 万会被读成「本月崩了」；
          有进度目标就改说「较进度目标」的差，整月缺口退到括号里做背景 */
       var _pp = k.partial || {};
-      txt += pl+'目标达成 <b>'+fmtPct(k.rateM)+'</b>（整月目标 '+fmtWan(k.tgtM)+'）；'
+      txt += pl+'目标达成 <b>'+fmtPct(k.rateM)+'</b>（'+tgtLbl+' '+fmtWan(k.tgtM)+'）；'
            + '按时间进度折算，进度目标 '+fmtWan(k.tgtMPace)+'，已完成 <b>'+fmtPct(k.rateMPace)+'</b>，'
            + (k.gapMPace >= 0 ? '超出' : '尚差') + ' <b>'+fmtWan(Math.abs(k.gapMPace))+'</b>。';
     } else {
@@ -3054,7 +3107,7 @@ function s1Lines(st, k, natK){
   out.push(seg2.join('，')+'。');
 
   var ex = k.ex || {};
-  if(ex.rate !== null && ex.rate !== undefined){
+  if(ex.rate !== null && ex.rate !== undefined && ex.channels && ex.channels.length){
     /* 累计可比与「本月可比」必须分开说，否则页面上并排的 -11.1% 与 +44.6% 会被读成自相矛盾 */
     var _mr = (k.exM && k.exM.rate !== null && k.exM.rate !== undefined) ? k.exM.rate : null;
     if(_mr !== null && k.months && k.months.length === 1){
@@ -3085,7 +3138,7 @@ function s1Lines(st, k, natK){
   return out;
 }
 
-function s2Lines(totals, months, k){
+function s2Lines(totals, months, k, year){
   var sel = (months && months.length) ? months.slice().sort(function(a,b){return a-b;}) : ALL_MONTHS.slice();
   var sum = 0, i;
   for(i=0;i<12;i++) sum += totals[i];
@@ -3093,27 +3146,30 @@ function s2Lines(totals, months, k){
   for(i=0;i<12;i++){ if(totals[i] > 0) present.push([i+1, totals[i]]); }
   if(!present.length) return ['当前筛选条件下没有销售数据。'];
 
-  /* 最新月通常只到月中，不能参与峰谷比较，也不能直接和整月比 */
+  /* 最新月通常只到月中，不能参与峰谷比较，也不能直接和整月比。
+     只有「所选年份」的截止月才算进行中：2025-12 是完整历史月，不能被 2026-12 的截止日误伤 */
   var inprog = null;
-  if(CUT && CUT.ym && CUT.day && CUT.daysInMonth && CUT.day < CUT.daysInMonth)
+  if(CUT && CUT.ym && CUT.day && CUT.daysInMonth && CUT.day < CUT.daysInMonth
+     && (!year || String(CUT.ym).indexOf(String(year) + '-') === 0))
     inprog = +CUT.ym.slice(5,7);
 
   var pool = present.filter(function(x){ return x[0] !== inprog; });
   if(!pool.length) pool = present;
   var out = [];
+  var totalLbl = inprog ? ('年内累计（截至 '+inprog+' 月 '+CUT.day+' 日）') : '全年累计';
   if(pool.length >= 3){
     var peak = pool[0], low = pool[0];
     for(i=1;i<pool.length;i++){
       if(pool[i][1] > peak[1]) peak = pool[i];
       if(pool[i][1] < low[1]) low = pool[i];
     }
-    var txt = '全年累计 <b>'+fmtWan(sum)+'</b>，'+peak[0]+' 月最高 <b>'+fmtWan(peak[1])+'</b>（占 '
+    var txt = totalLbl+' <b>'+fmtWan(sum)+'</b>，'+peak[0]+' 月最高 <b>'+fmtWan(peak[1])+'</b>（占 '
       + Math.round(peak[1]/sum*100)+'%），'+low[0]+' 月最低 <b>'+fmtWan(low[1])+'</b>'
       + (low[1] > 0 ? '，峰谷相差 '+Math.round((peak[1]/low[1]-1)*100)+'%' : '')+'。';
     if(inprog) txt += '（'+inprog+' 月仍在进行中，未参与峰谷比较）';
     out.push(txt);
   }else{
-    out.push('全年累计 <b>'+fmtWan(sum)+'</b>。');
+    out.push(totalLbl+' <b>'+fmtWan(sum)+'</b>。');
   }
 
   var m = sel[sel.length-1], cur = totals[m-1], selTotal = 0;
@@ -3210,24 +3266,35 @@ function s4Lines(resPv, tPv, resIt, tIt){
   var out = [], pv = resPv.list || [], it = resIt.list || [];
   if(pv.length){
     var t5 = 0; for(var i=0;i<Math.min(5,pv.length);i++) t5 += pv[i].s;
-    out.push('省份上 <b>'+esc(pv[0].name)+'</b> 以 <b>'+fmtWan(pv[0].s)+'</b> 居首（占 '+fmtPct(pv[0].share)
-      + '），前 5 省合计 '+fmtWan(t5)+'、占 '+(tPv>0?fmtPct(t5/tPv):'—')+'。');
-    var b1 = pickDelta(pv, 1), w1 = pickDelta(pv, -1), seg = [];
-    if(b1 && b1.dYoy > 0) seg.push('增长最多的是 '+esc(b1.name)+'（'+fmtWanSignedF(b1.dYoy)+'）');
-    if(w1 && w1.dYoy < 0) seg.push('下滑最多的是 '+esc(w1.name)+'（'+fmtWanSignedF(w1.dYoy)+'）');
+    var pvHead = pv.length > 5
+      ? ('省份上 <b>'+esc(pv[0].name)+'</b> 以 <b>'+fmtWan(pv[0].s)+'</b> 居首（占 '+fmtPct(pv[0].share)
+         + '），前 5 省合计 '+fmtWan(t5)+'、占 '+(tPv>0?fmtPct(t5/tPv):'—')+'。')
+      : ('省份上 <b>'+esc(pv[0].name)+'</b> 以 <b>'+fmtWan(pv[0].s)+'</b> 居首（占 '+fmtPct(pv[0].share)
+         + '），当前 '+pv.length+' 个省合计 '+fmtWan(t5)+'。');
+    out.push(pvHead);
+    var b1 = pickDelta(pv, 1), w1 = pickDelta(pv, -1), seg = [], named = {};
+    if(b1 && b1.dYoy > 0){ seg.push('增长最多的是 '+esc(b1.name)+'（'+fmtWanSignedF(b1.dYoy)+'）'); named[b1.name]=1; }
+    if(w1 && w1.dYoy < 0 && !named[w1.name]){ seg.push('下滑最多的是 '+esc(w1.name)+'（'+fmtWanSignedF(w1.dYoy)+'）'); named[w1.name]=1; }
     if(seg.length){
       var sumd = 0, cntN = 0;
-      for(var z=0;z<pv.length;z++){ if(pv[z].dYoy !== null && pv[z].dYoy !== undefined){ sumd += pv[z].dYoy; cntN++; } }
-      var used = ((b1 && b1.dYoy > 0) ? 1 : 0) + ((w1 && w1.dYoy < 0) ? 1 : 0);
-      var resid = sumd - ((b1 && b1.dYoy > 0) ? b1.dYoy : 0) - ((w1 && w1.dYoy < 0) ? w1.dYoy : 0);
-      out.push(seg.join('，')+'；除此之外 '+Math.max(0, cntN - used)+' 个省合计 '+fmtWanSignedF(resid)+'。');
+      for(var z=0;z<pv.length;z++){
+        if(pv[z].dYoy !== null && pv[z].dYoy !== undefined && !named[pv[z].name]){ sumd += pv[z].dYoy; cntN++; }
+      }
+      var txt4 = seg.join('，');
+      if(cntN > 0) txt4 += '；其余 '+cntN+' 个省合计 '+fmtWanSignedF(sumd);
+      out.push(txt4+'。');
     }
   }
   if(it.length){
     /* 03 已报过「品类第一」，这里改报品项集中度，避免两处报同一个数字 */
     var t5i = 0; for(var i5=0;i5<Math.min(5,it.length);i5++) t5i += it[i5].s;
-    out.push('品项上 前 5 个品项合计 <b>'+fmtWan(t5i)+'</b>、占 '+(tIt>0?fmtPct(t5i/tIt):'—')
-      +'，其余 '+Math.max(0,it.length-5)+' 个品项贡献 '+(tIt>0?fmtPct(1-t5i/tIt):'—')+'。');
+    if(it.length > 5){
+      out.push('品项上 前 5 个品项合计 <b>'+fmtWan(t5i)+'</b>、占 '+(tIt>0?fmtPct(t5i/tIt):'—')
+        +'，其余 '+(it.length-5)+' 个品项贡献 '+(tIt>0?fmtPct(1-t5i/tIt):'—')+'。');
+    }else{
+      out.push('品项上 共 '+it.length+' 个品项，合计 <b>'+fmtWan(tIt)+'</b>（前 '
+        +Math.min(5,it.length)+' 项占 '+(tIt>0?fmtPct(t5i/tIt):'—')+'）。');
+    }
     var ups = [], dns = [];
     for(var j=0;j<it.length;j++){
       var r = it[j];
@@ -3282,6 +3349,18 @@ function attrData(st, basis){
     }
   }else{
     base = pairSum(months, st, String(+st.year-1), true, null, true);
+  }
+
+  /* 没有基期数据（如 2025 年没有 2024 明细）：不能把本期全额当成增量，
+     否则会凭空画出「+6680 万增长、河南拉动」这种假归因。 */
+  var hasBase = false;
+  for(k in base){ hasBase = true; break; }
+  if(!hasBase){
+    var totC0 = 0;
+    for(k in cur) totC0 += cur[k];
+    return {basis: basis, hasBase: false,
+            total: {cur: totC0, base: 0, diff: 0, rate: null, grossUp: 0, grossDown: 0},
+            prov: [], item: [], cell: {}, provCh: {}, itemCh: {}, piCh: {}};
   }
 
   var provCur={}, provBase={}, itemCur={}, itemBase={}, provItems={}, itemProvs={}, cell={};
@@ -3360,13 +3439,14 @@ function attrData(st, basis){
     var out = [];
     for(var nm in curS){
       var c2 = curS[nm], b2 = baseS[nm]||0, d2 = c2 - b2;
-      var pairs = (detail[nm]||[]).slice().sort(function(x,y){ return y[1]-x[1]; });
+      var pairs = (detail[nm]||[]).slice().sort(function(x,y){
+        return (y[1]-x[1]) || (x[0] < y[0] ? -1 : (x[0] > y[0] ? 1 : 0)); });
       var allUp = [], allDn = [];
       for(var i2=0;i2<pairs.length;i2++){
         if(pairs[i2][1] > 0) allUp.push(pairs[i2]);
         else if(pairs[i2][1] < 0) allDn.push(pairs[i2]);
       }
-      allDn.sort(function(x,y){ return x[1]-y[1]; });
+      allDn.sort(function(x,y){ return (x[1]-y[1]) || (x[0] < y[0] ? -1 : (x[0] > y[0] ? 1 : 0)); });
       var ups = allUp.slice(0, 5), downs = allDn.slice(0, 5);
       /* 渠道注脚单独放一张表，不动 pairs 的元组结构——改成三元组会连累所有求和处 */
       var notes = {};
@@ -3392,7 +3472,8 @@ function attrData(st, basis){
                 ups: ups, downs: downs, notes: notes, nUp: allUp.length, nDn: allDn.length,
                 restUp: [upTail.length, upTailSum], restDn: [dnTail.length, dnTailSum]});
     }
-    out.sort(function(x,y){ return Math.abs(y.diff) - Math.abs(x.diff); });
+    out.sort(function(x,y){
+      return (Math.abs(y.diff) - Math.abs(x.diff)) || (x.name < y.name ? -1 : (x.name > y.name ? 1 : 0)); });
     return out;
   }
   var provRows = build(provCur, provBase, provItems, true);
@@ -3412,7 +3493,7 @@ function attrData(st, basis){
   for(var pi=0;pi<provRows.length;pi++){
     if(provRows[pi].diff > 0) gUp += provRows[pi].diff; else gDn += provRows[pi].diff;
   }
-  return {basis: basis,
+  return {basis: basis, hasBase: true,
           total: {cur: totC, base: totB, diff: totD, rate: totB > 0 ? totD/totB : null,
                   grossUp: gUp, grossDown: gDn},
           prov: provRows,
@@ -3586,6 +3667,8 @@ function soloItemStory(attr, pname, itemNm, itemDiff){
 function attrLines(attr, basis){
   var lbl = basis === 'yoy' ? '同比' : '环比';
   var tot = attr.total;
+  if(attr.hasBase === false)
+    return ['缺少上年同期数据，无法计算'+lbl+'归因（切换到有基期的月份或补齐历史数据后自动生效）。'];
   if(!attr.prov.length) return ['当前筛选条件下没有可归因的数据。'];
   var out = ['本期合计'+lbl+' <b class="'+_dg(tot.diff)+'">'+fmtWanSignedF(tot.diff)+'</b>（'
     + fmtPctSign(tot.rate)+'）。'];
@@ -3667,6 +3750,14 @@ function renderP5(st){
     + '<span class="at-bar-note">对比'+cmp+'；本节按同比/环比拆解增减（不同于首屏的达成率缺口）；单位万元，正数＝增长、负数＝下滑；「增减占比」＝该行增减 ÷ 全部同向合计</span>'
     + '<button type="button" class="foldbtn" id="p5Fold" aria-expanded="'+(P5_FOLD?'false':'true')+'">'
     + '<i>▾</i><span>'+(P5_FOLD?'展开明细':'收起明细')+'</span></button></div>';
+
+  if(attr.hasBase === false){
+    var segOnly = '<div class="at-bar"><span class="at-bar-t">增减拆解</span>'
+      + '<div class="seg" id="attrSeg">'+segBtn('yoy','同比')+segBtn('mom','环比')+'</div></div>';
+    return sumBox(attrLines(attr, basis), '增长归因解读') + '<div class="card">' + segOnly
+      + '<div class="dist-note">缺少上年同期明细，无法按省份 / 品项拆解'+lbl
+      + '增减（不会把本期销售额当成增量）。可切换到有基期的月份，或点「环比」查看月度变化。</div></div>';
+  }
 
   function rowsOf(list, gu, gd){
     if(!list.length) return '';
@@ -4265,22 +4356,28 @@ function syncFsum(st){
 /* 批次3修订：头条结论改「风险优先」——未达标先讲缺口与最大拖累；达标且整体不下滑才讲增长。
    与 build_dashboard.headline_conclusion 同口径。 */
 function headlineConclusion(attr, basis, k){
+  if(!attr || attr.hasBase === false)
+    return '缺少上年同期数据，暂无法做同比归因；可切换到有基期的月份查看环比。';
   var provs = (attr && attr.prov) || [];
   var dn = null;
   for(var i=0;i<provs.length;i++){
     if(provs[i].diff < 0 && (!dn || provs[i].diff < dn.diff)) dn = provs[i];
   }
-  var gap = (k.tgtM && k.rateM !== null && k.rateM !== undefined) ? (k.curM - k.tgtM) : null;
+  var gap = (k.tgtM && k.rateM !== null && k.rateM !== undefined && !k.provScoped) ? (k.curM - k.tgtM) : null;
   if(gap !== null && gap < 0){
     var txt;
     /* 当月没跑完时，「距月度目标还差 365.5 万」是拿 6 天比整月；有进度目标就改说「较进度目标」的差 */
     if(k.gapMPace !== null && k.gapMPace !== undefined){
       var _pp2 = k.partial || {};
+      var _tl2 = (k.months && k.months.length === 12) ? '全年目标'
+               : ((k.months && k.months.length === 1) ? '整月目标' : '区间目标');
       txt = '较进度目标' + (k.gapMPace >= 0 ? '超出' : '尚差') + ' <b>' + fmtWan(Math.abs(k.gapMPace)) + '</b>'
           + (_pp2.day ? ('（已过 ' + _pp2.day + '/' + _pp2.days + ' 天，进度目标 ' + fmtWan(k.tgtMPace)
-                        + '；整月目标 ' + fmtWan(k.tgtM) + '）') : '');
+                        + '；' + _tl2 + ' ' + fmtWan(k.tgtM) + '）') : '');
     } else {
-      txt = '距月度目标还差 <b>' + fmtWan(Math.abs(gap)) + '</b>';
+      var _tl3 = (k.months && k.months.length === 12) ? '全年目标'
+               : ((k.months && k.months.length === 1) ? '月度目标' : '区间目标');
+      txt = '距' + _tl3 + '还差 <b>' + fmtWan(Math.abs(gap)) + '</b>';
     }
     if(dn){
       txt += '，最大缺口在 <b>' + esc(dn.name) + '</b>（<b class="down">' + fmtWanSignedF(dn.diff) + '</b>';
@@ -4314,9 +4411,11 @@ function renderHeadline(st, k){
   var concl = headlineConclusion(LAST_ATTR, LAST_BASIS, k);
   var rate = (k.rateM === null || k.rateM === undefined) ? '—' : fmtPct(k.rateM);
   var yoy = (k.yoyRate === null || k.yoyRate === undefined) ? '—' : fmtPctSign(k.yoyRate);
+  var midLbl = k.provScoped ? '占全国' : '达成率';
+  var midVal = k.provScoped ? fmtPct(k.provShare) : rate;
   el.innerHTML = '<div class="hl-nums">'
     + '<span class="hl-num"><i>本期销售额</i><b>' + fmtWan(k.curM || 0) + '</b></span>'
-    + '<span class="hl-num"><i>达成率</i><b>' + rate + '</b></span>'
+    + '<span class="hl-num"><i>' + midLbl + '</i><b>' + midVal + '</b></span>'
     + '<span class="hl-num"><i>同比</i><b class="' + dirCls(k.yoyRate) + '">' + yoy + '</b></span>'
     + '</div>'
     + '<div class="hl-line">' + concl + '</div>'
@@ -4355,16 +4454,17 @@ function diagList(st){
   var provs = attr.prov || [], items = attr.item || [];
   function pn(n){ return n === '全国' ? '全国口径' : n; }
 
-  /* R1 目标缺口 */
-  if(k.rateM !== null && k.rateM !== undefined && k.tgtM){
+  /* R1 目标缺口（仅全国口径；筛省份时目标是全国目标，不能拿省内额去比） */
+  if(k.rateM !== null && k.rateM !== undefined && k.tgtM && !k.provScoped){
     var gap = k.tgtM - k.curM;
     if(gap > 0 && gap / k.tgtM >= 0.02){
       var dn0 = provs.filter(function(x){ return x.diff < 0; }).sort(function(a,b){ return a.diff - b.diff; });
+      var tgtLbl = mons.length === 12 ? '全年目标' : (mons.length === 1 ? '整月目标' : '区间目标');
       /* 当月只录到第 N 天时「距整月目标还差 365.5 万」不可执行，改看「较进度目标差多少」 */
       var f1 = (k.gapMPace !== null && k.gapMPace !== undefined)
-        ? ('达成 ' + fmtPct(k.rateM) + '（整月目标 ' + fmtWan(k.tgtM) + '）；按时间进度折算的进度目标 '
+        ? ('达成 ' + fmtPct(k.rateM) + '（' + tgtLbl + ' ' + fmtWan(k.tgtM) + '）；按时间进度折算的进度目标 '
            + fmtWan(k.tgtMPace) + '，' + (k.gapMPace >= 0 ? '超额 ' : '尚差 ') + fmtWan(Math.abs(k.gapMPace)))
-        : ('达成 ' + fmtPct(k.rateM) + '，距目标还差 ' + fmtWan(gap));
+        : ('达成 ' + fmtPct(k.rateM) + '，距' + tgtLbl + '还差 ' + fmtWan(gap));
       if(dn0.length){
         var p0 = dn0[0], downTotal = 0;
         for(var di = 0; di < dn0.length; di++) downTotal -= dn0[di].diff;
@@ -4381,13 +4481,13 @@ function diagList(st){
       out.push({level:'high',
         title: (k.gapMPace !== null && k.gapMPace !== undefined && k.gapMPace < 0)
           ? ('较进度目标尚差 ' + fmtWan(Math.abs(k.gapMPace)))
-          : ('本月目标尚差 ' + fmtWan(gap)),
+          : ((mons.length === 12 ? '全年' : (mons.length === 1 ? '本月' : '区间')) + '目标尚差 ' + fmtWan(gap)),
         fact:f1, anchor:'#sec4'});
     }
   }
 
-  /* R2 进度落后 */
-  if(k.rateM !== null && k.rateM !== undefined && k.paceM !== null && k.paceM !== undefined){
+  /* R2 进度落后（同样只适用于全国口径） */
+  if(k.rateM !== null && k.rateM !== undefined && k.paceM !== null && k.paceM !== undefined && !k.provScoped){
     var pp = (k.rateM - k.paceM) * 100;
     if(pp <= -8){
       var proj = '';
@@ -5413,6 +5513,7 @@ onDomReady(function(){
     '发布到 gh-pages 分支': '发布到线上',
     '回写刷新后的钉钉认证包': '更新登录凭据',
     '加密发布产物（口令解锁，可选）': '加密发布产物',
+    '写回本次更新结论（页面显示原因）': '写入本次更新结论',
     '缓存依赖（pip / dws）': '检查依赖缓存'
   };
   function stepText(n){ return STEP_TEXT[n] || n; }
@@ -5627,13 +5728,9 @@ onDomReady(function(){
       proxyStatus(null).then(function(r){
           var before = (r && r.run) || null;
           baselineRunId = before ? before.id : null;
-          /* 已有一轮在跑（定时任务或刚有人点过）：接上它的进度，不再排队第二个 run */
-          if(before && (before.status === 'queued' || before.status === 'in_progress')){
-            curRunId = before.id;
-            toastCloud('云端正在抓取中，已接上这一轮进度（不重复排队）…', 7000);
-            startPoll();
-            return null;
-          }
+          /* 已有一轮在跑（可能是定时任务、或上一轮在源表更新前就开始了）：不能只接上它——
+             它拿的可能是旧源表。这里始终再派发一轮新的排队，旧轮结束后立刻按最新源表重抓。 */
+          var busyBefore = !!(before && (before.status === 'queued' || before.status === 'in_progress'));
           return fetch(PROXY, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:'{}' })
             .then(function(r){
               return r.json().catch(function(){ return {}; }).then(function(j){ return { ok:r.ok, j:j || {} }; });
@@ -5643,7 +5740,9 @@ onDomReady(function(){
                 localStorage.setItem(LS_KEY, String(Date.now()));
                 /* 代理已经拿回本次 runId 时直接锁定它，轮询不必再猜哪条是新的 */
                 curRunId = res.j.runId || null;
-                toastCloud('已开始从钉钉抓取，通常 1–3 分钟；源表当天没录完会更久，完成后自动刷新。', 8000);
+                toastCloud(busyBefore
+                  ? '云端正有一轮在跑，已为你排队新一轮（旧轮结束后按最新源表重抓）…'
+                  : '已开始从钉钉抓取，通常 1–3 分钟；源表当天没录完会更久，完成后自动刷新。', 9000);
                 startPoll();
               }else{ throw new Error(res.j.error || ('HTTP ' + (res.j.status || '?'))); }
             });

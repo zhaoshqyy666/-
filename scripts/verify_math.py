@@ -107,6 +107,36 @@ def section_source(ds: dict) -> None:
     chk(near(annual, monthly, 1.0), "年度目标 = 12 个月目标之和",
         f"年度 {wan(annual)} / 月度合计 {wan(monthly)}")
 
+    # 口径回归：非连续月份不能把「跨度整段」当上一期；历史年份的 12 月不能被今年的截止日判成进行中
+    chk(B.prev_window([3, 7]) == [(0, 2), (0, 6)],
+        "非连续月份环比窗口逐月回看", str(B.prev_window([3, 7])))
+    chk(B.prev_window([9, 10]) == [(0, 7), (0, 8)],
+        "连续月份环比窗口整体前移", str(B.prev_window([9, 10])))
+    chk(B.prev_window([10, 12]) == [(0, 9), (0, 11)],
+        "隔月勾选环比窗口", str(B.prev_window([10, 12])))
+    _py = str(int(_YEAR) - 1)
+    if any(r["ym"].startswith(_py + "-") for r in ds["_rows"]):
+        _kp = B.compute_kpi(ds["_rows"], ds["targets"], _py, [max(
+            int(ym[5:7]) for ym in ds["dims"]["ym"] if ym.startswith(_py + "-"))],
+            None, None, ly_rows=ds["_ly_rows"], cut=ds["_cut"])
+        chk(_kp.get("partial") is None, "历史年份最新月不按今年截止日判进行中",
+            f"partial={(_kp.get('partial') or {}).get('m')}")
+        _a25 = B.attr_data(ds["_rows"], ds["_ly_rows"], _py, [12], None, None, None,
+                           basis="yoy", pm_rows=B.pm_rows_for(ds["_rows"], ds["_cut"], [12]),
+                           cut=ds["_cut"])
+        chk(_a25.get("hasBase") is False and not _a25.get("prov"),
+            "缺上年基数时不做假同比归因", f"hasBase={_a25.get('hasBase')}")
+    latest_m = int(cur_months[-1][0][5:7]) if cur_months else 12
+    if latest_m == 12:
+        _full = list(range(1, latest_m + 1))
+        _kf = B.compute_kpi(ds["_rows"], ds["targets"], _YEAR, _full, None, None,
+                            ly_rows=ds["_ly_rows"], cut=ds["_cut"],
+                            pm_rows=B.pm_rows_for(ds["_rows"], ds["_cut"], _full))
+        if _kf.get("momRate") is not None and _kf.get("yoyRate") is not None:
+            chk(near(_kf["momRate"], _kf["yoyRate"], 1e-9),
+                "全年窗口环比按同期日对齐（应等于同比）",
+                f"mom={_kf['momRate']:.4%} yoy={_kf['yoyRate']:.4%}")
+
     # (渠道, 省份) → 责任人：多人共用时要靠占比拆分同期，这里列清楚
     scope_multi = 0
     for _k, slot in B._LY_SCOPE.items():
@@ -339,7 +369,9 @@ def section_page(ds: dict, html_path: Path | None = None) -> None:
             f"{mm.group(2)} vs {wan(k['accDiff'])}")
 
     # 02 日节奏：源表逐日明细（1..截止日）相加 = 头部本期（两个数据源必须对得上）
-    dl = B.daily_series(_YEAR, cut.get("ym"))
+    # 验 HTML 时必须用页面载荷里自带的 daily（同一次构建），不能读本机磁盘上的 xlsx —— 本机
+    # 可能是上一轮/旧快照，会把 12-17 的 307.1 万当成 12-18 的 321.1 万误报。
+    dl = ds.get("daily") or B.daily_series(_YEAR, cut.get("ym"))
     if dl:
         upto = int(cut.get("day") or 0)
         v = sum(dl["day"].get(str(d), 0.0) for d in range(1, upto + 1))
@@ -483,36 +515,74 @@ def section_page(ds: dict, html_path: Path | None = None) -> None:
             f"{wan(-dn)} vs {wan(a['total']['grossDown'])}")
 
 
+def ds_from_html(path: Path) -> dict | None:
+    """直接从页面内联的 __INLINE_D__ 取数据集：验算的必须就是这页展示的那份数据，
+    不能拿本地 data/dataset.json（可能落后一整天）去对线上 HTML。"""
+    try:
+        s = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    i = s.find("window.__INLINE_D__")
+    if i < 0:
+        return None
+    j = s.find("{", i)
+    if j < 0:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(s[j:])
+    except ValueError:
+        return None
+    tmp = ROOT / "tmp" / "_verify_payload.json"
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+    return B.load_dataset(tmp)
+
+
 def main() -> int:
+    global _YEAR
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--html", default="", help="要验算的 HTML 路径，默认 site/index.html")
+    ap.add_argument("--dataset", default="", help="指定 dataset.json（默认优先从 HTML 内联数据还原）")
     a = ap.parse_args()
 
-    ds = B.load_dataset()
+    html_path = Path(a.html) if a.html else (ROOT / "site" / "index.html")
+    ds = None
+    if a.dataset:
+        ds = B.load_dataset(Path(a.dataset))
+    elif html_path.exists():
+        ds = ds_from_html(html_path)
+    if ds is None:
+        ds = B.load_dataset()
+        html_path = None
+    _YEAR = str(max(ym[:4] for ym in ds["dims"]["ym"]))
+    latest_m = max(int(ym[5:7]) for ym in ds["dims"]["ym"] if ym.startswith(_YEAR + "-"))
+    full = list(range(1, latest_m + 1))
     section_source(ds)
 
     combos = [
-        {"label": "全部 · 最新月", "months": [11], "chs": None, "ows": None, "provs": None},
-        {"label": "全部 · 1–11 月", "months": list(range(1, 12)), "chs": None,
+        {"label": "全部 · 最新月", "months": [latest_m], "chs": None, "ows": None, "provs": None},
+        {"label": f"全部 · 1–{latest_m} 月", "months": full, "chs": None,
          "ows": None, "provs": None},
-        {"label": "多多买菜 · 最新月", "months": [11], "chs": ["多多买菜"], "ows": None,
+        {"label": "多多买菜 · 最新月", "months": [latest_m], "chs": ["多多买菜"], "ows": None,
          "provs": None},
-        {"label": "山东省 · 1–11 月", "months": list(range(1, 12)), "chs": None, "ows": None,
+        {"label": f"山东省 · 1–{latest_m} 月", "months": full, "chs": None, "ows": None,
          "provs": ["山东"]},
     ]
     if not a.quick:
         owners = sorted({r["ow"] for r in ds["_rows"] if r["ym"].startswith(_YEAR + "-")})
         for ow in owners:
-            combos.append({"label": f"{ow} · 最新月", "months": [11], "chs": None,
+            combos.append({"label": f"{ow} · 最新月", "months": [latest_m], "chs": None,
                            "ows": [ow], "provs": None})
-            combos.append({"label": f"{ow} · 1–11 月", "months": list(range(1, 12)),
+            combos.append({"label": f"{ow} · 1–{latest_m} 月", "months": full,
                            "chs": None, "ows": [ow], "provs": None})
-        combos.append({"label": "马寒 + 河北 · 最新月", "months": [11], "chs": None,
+        combos.append({"label": "马寒 + 河北 · 最新月", "months": [latest_m], "chs": None,
                        "ows": ["马寒"], "provs": ["河北"]})
+        combos.append({"label": "非连续月份 3、7 月", "months": [3, 7], "chs": None,
+                       "ows": None, "provs": None})
 
     section_logic(ds, combos)
-    section_page(ds, Path(a.html) if a.html else None)
+    section_page(ds, html_path if html_path and html_path.exists() else (Path(a.html) if a.html else None))
 
     say("")
     say("=" * 78)

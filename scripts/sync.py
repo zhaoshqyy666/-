@@ -42,6 +42,14 @@ for d in (DATA_DIR, CONFIG_DIR, LOG_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 LOG_FILE = LOG_DIR / "sync.log"
+BJ_TZ = timezone(timedelta(hours=8))
+
+
+def now_bj() -> datetime:
+    """统一的北京时间（naive）：Actions 运行机是 UTC，本机是 CST，所有比较/落盘时间
+    都必须走同一个时钟，否则「快照是否晚于文档最后编辑」这类判断会在云端偏 8 小时。"""
+    return datetime.now(BJ_TZ).replace(tzinfo=None)
+
 
 # priority 越小越优先；同一月份冲突时只保留高优先级源
 SOURCES = [
@@ -67,7 +75,7 @@ SOURCES = [
 
 
 def log(msg: str) -> None:
-    line = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
+    line = f"[{now_bj():%Y-%m-%d %H:%M:%S}] {msg}"
     print(line, flush=True)
     with LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -186,7 +194,7 @@ def load_job_marks() -> dict:
 
 def save_job_mark(node: str, job_id: str) -> None:
     marks = load_job_marks()
-    marks[node] = {"job_id": job_id, "at": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}
+    marks[node] = {"job_id": job_id, "at": f"{now_bj():%Y-%m-%d %H:%M:%S}"}
     try:
         JOB_MARK_FILE.write_text(
             json.dumps(marks, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -231,7 +239,7 @@ def load_content_marks() -> dict:
 def save_content_mark(node: str, sig: tuple[str, int], job_id: str | None) -> None:
     marks = load_content_marks()
     marks[node] = {"sig": sig[0], "rows": sig[1], "job_id": job_id,
-                   "at": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}
+                   "at": f"{now_bj():%Y-%m-%d %H:%M:%S}"}
     try:
         CONTENT_MARK_FILE.write_text(
             json.dumps(marks, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -308,7 +316,7 @@ def load_doc_urls() -> dict:
 
 def save_doc_url(node: str, url: str) -> None:
     d = load_doc_urls()
-    d[node] = {"url": url, "at": datetime.now().isoformat(timespec="seconds")}
+    d[node] = {"url": url, "at": now_bj().isoformat(timespec="seconds")}
     try:
         DOC_URL_MARK.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as e:  # noqa: BLE001
@@ -353,7 +361,7 @@ def resolve_doc_url(node: str) -> str | None:
     cached = mark.get("url") if isinstance(mark, dict) else None
     if cached:
         try:
-            age_h = (datetime.now() - datetime.fromisoformat(mark.get("at", ""))).total_seconds() / 3600
+            age_h = (now_bj() - datetime.fromisoformat(mark.get("at", ""))).total_seconds() / 3600
             if age_h < 24:
                 return cached
         except (ValueError, TypeError):
@@ -378,7 +386,7 @@ def artifact_time(out: str):
     if not m:
         return None
     try:
-        return datetime.fromtimestamp(int(m.group(1)) / 1000)
+        return datetime.fromtimestamp(int(m.group(1)) / 1000, tz=BJ_TZ).replace(tzinfo=None)
     except (ValueError, OSError):
         return None
 
@@ -416,7 +424,7 @@ def export_best(src: dict, dest: Path) -> tuple[int, str, str | None, str, objec
             log(f"[{src['key']}] 导出形式 {name} 失败：{(out or '')[-160:]}")
             continue
         job, art = parse_job_id(out), artifact_time(out)
-        age = (datetime.now() - art).total_seconds() / 60 if art else None
+        age = (now_bj() - art).total_seconds() / 60 if art else None
         log(f"[{src['key']}] 导出形式 {name}：jobId {job or '?'}，成品 "
             + (f"{art:%Y-%m-%d %H:%M:%S}（{age:.0f} 分钟前）" if art else "时间未知"))
         best = (code, out, job, name, art)
@@ -430,7 +438,7 @@ def export_best(src: dict, dest: Path) -> tuple[int, str, str | None, str, objec
 
 
 def doc_modify_time(node: str):
-    """钉钉文档最后一次编辑时间（本机时区）。取不到返回 None。"""
+    """钉钉文档最后一次编辑时间（北京时间 naive）。取不到返回 None。"""
     code, out = run_dws(["drive", "+info", "--node", node, "-f", "json"], timeout=120)
     if code != 0:
         return None
@@ -438,13 +446,17 @@ def doc_modify_time(node: str):
     if not m:
         return None
     try:
-        return datetime.fromtimestamp(int(m.group(1)) / 1000)
+        return datetime.fromtimestamp(int(m.group(1)) / 1000, tz=BJ_TZ).replace(tzinfo=None)
     except (ValueError, OSError):
         return None
 
 
 def xlsx_snapshot_time(path: Path):
-    """导出文件内记录的快照生成时间（docProps/core.xml 的 dcterms:modified）。"""
+    """导出文件内记录的快照生成时间（docProps/core.xml 的 dcterms:modified）。
+
+    钉钉把北京时间直接写成 `...Z`（实测本机 23:06 导出的文件写着 23:06:30Z），
+    所以这里原样当作北京时间 naive 返回，绝不能再当 UTC 解析/比较。
+    """
     try:
         with zipfile.ZipFile(path) as z:
             core = z.read("docProps/core.xml").decode("utf-8", "ignore")
@@ -458,11 +470,10 @@ def xlsx_snapshot_time(path: Path):
 
 
 def _snap_fresh_min(snap) -> float | None:
-    """xlsx 快照时间与当前时刻相差的分钟数（xlsx 内时间戳是北京时间挂 Z，先折回 UTC）。"""
+    """xlsx 快照时间（北京时间 naive）与当前时刻相差的分钟数。"""
     if not snap:
         return None
-    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
-    return abs((now_utc - (snap - timedelta(hours=8))).total_seconds()) / 60
+    return abs((now_bj() - snap).total_seconds()) / 60
 
 
 def _mark_fresh_artifact(status: dict, target: Path) -> None:
@@ -488,7 +499,7 @@ def snapshot_issue(path: Path, doc_mod):
                     f"快照不含最新改动")
         return None
     # 拿不到文档编辑时间时退化为时限判定（缓存任务才有明显陈旧）
-    age_min = (datetime.now() - snap).total_seconds() / 60
+    age_min = (now_bj() - snap).total_seconds() / 60
     if age_min > SNAP_MAX_AGE_MIN:
         return f"快照生成于 {snap:%m-%d %H:%M:%S}，距今 {age_min:.0f} 分钟，疑似历史缓存"
     return None
@@ -509,32 +520,43 @@ def fetch_source(src: dict) -> dict:
         issue = None
         total = max(1, SNAP_RETRIES + 1)
         code, out = -1, ""
+        copy_done = False
+
+        def _try_copy(tag: str, force: bool = False) -> bool:
+            """复制新文档并重导；成功返回 True（同时刷新 status 里的快照/时间）。"""
+            nonlocal code, out, issue, copy_done
+            if copy_done and not force:
+                return False
+            copy_done = True
+            log(f"[{src['key']}] {tag}")
+            c2, o2, j2 = export_via_copy(src["node"], target)
+            if not (c2 == 0 and target.exists() and target.stat().st_size > 50_000):
+                log(f"[{src['key']}] ⚠ 复制刷新失败：{str(o2)[-200:]}")
+                return False
+            code, out = c2, o2
+            status["refreshed_by_copy"] = True
+            if j2:
+                status["export_job_id"] = j2
+            _mark_fresh_artifact(status, target)
+            snap2 = xlsx_snapshot_time(target)
+            status["snapshot_time"] = snap2.strftime("%Y-%m-%d %H:%M:%S") if snap2 else None
+            issue = snapshot_issue(target, doc_mod)
+            log(f"[{src['key']}] 副本刷新成功，新 jobId {j2 or '?'}，"
+                f"快照 {status.get('snapshot_time') or '未知'}"
+                + ("" if issue is None else f"（仍过期：{issue}）"))
+            return True
+
         for i in range(total):
             code, out, best_job, form, art = export_best(src, target)
             status["export_form"] = form
             if art:
                 status["artifact_time"] = art.strftime("%Y-%m-%d %H:%M:%S")
                 status["artifact_age_min"] = round(
-                    (datetime.now() - art).total_seconds() / 60, 1)
+                    (now_bj() - art).total_seconds() / 60, 1)
             if not (code == 0 and target.exists() and target.stat().st_size > 50_000):
                 break
-            # 导出任务复用检测：与上次 jobId 相同 => 服务端给的还是旧快照
             base_job = best_job or parse_job_id(out)
             status["export_job_id"] = base_job
-            prev = load_job_marks().get(src["node"]) or {}
-            prev_job = prev.get("job_id") if isinstance(prev, dict) else None
-            if base_job and prev_job and base_job == prev_job:
-                log(f"[{src['key']}] ⚠ 导出 jobId {base_job} 与上次（{prev.get('at', '?')}）"
-                    f"完全相同：服务端复用了导出缓存，这份快照很可能不含最新改动，"
-                    f"改为复制新文档强制刷新")
-                c2, o2, j2 = export_via_copy(src["node"], target)
-                if c2 == 0 and target.exists() and target.stat().st_size > 50_000:
-                    log(f"[{src['key']}] 复制刷新成功，新 jobId {j2 or '?'}")
-                    out = o2
-                    status["refreshed_by_copy"] = True
-                    _mark_fresh_artifact(status, target)
-                else:
-                    log(f"[{src['key']}] ⚠ 复制刷新失败，沿用本次导出结果：{o2[-200:]}")
             if base_job:
                 save_job_mark(src["node"], base_job)
             snap = xlsx_snapshot_time(target)
@@ -544,42 +566,25 @@ def fetch_source(src: dict) -> dict:
                 log(f"[{src['key']}] 导出快照校验通过：快照 {status['snapshot_time']}，"
                     f"文档最后编辑 {status['doc_modify_time'] or '未知'}")
                 break
+
+            # 快照早于文档最后编辑：node/doc-url 的导出任务缓存可能长期不换，
+            # 等它自然过期没有意义 —— 直接复制新文档强制刷新一次。
+            if not copy_done:
+                _try_copy(f"⚠ 导出快照过期（{issue}）：直接复制新文档强制刷新")
+                if issue is None:
+                    log(f"[{src['key']}] 导出快照校验通过：快照 {status['snapshot_time']}，"
+                        f"文档最后编辑 {status['doc_modify_time'] or '未知'}")
+                    break
             if i < total - 1:
-                # 2026-12-19：文档改动已过去 >20 分钟、导出成品又远早于改动（artifact_age 超阈值），
-                # 说明钉钉物化卡住了——等 90 秒也不会变。直接复制新文档刷一次，省掉无谓空等。
-                old_issue = (doc_mod is not None
-                             and (datetime.now() - doc_mod) > timedelta(minutes=20)
-                             and (status.get("artifact_age_min") or 0) > ARTIFACT_STALE_MIN)
-                if old_issue and not status.get("refreshed_by_copy"):
-                    log(f"[{src['key']}] ⚠ 导出快照过期（{issue}），且文档改动已过 20 分钟、"
-                        f"成品 {status.get('artifact_age_min')} 分钟前：不等待，直接复制新文档强制刷新")
-                    c2, o2, j2 = export_via_copy(src["node"], target)
-                    if c2 == 0 and target.exists() and target.stat().st_size > 50_000:
-                        log(f"[{src['key']}] 副本刷新成功，新 jobId {j2 or '?'}")
-                        out = o2
-                        status["refreshed_by_copy"] = True
-                        if j2:
-                            status["export_job_id"] = j2
-                        _mark_fresh_artifact(status, target)
-                        snap2 = xlsx_snapshot_time(target)
-                        status["snapshot_time"] = (snap2.strftime("%Y-%m-%d %H:%M:%S")
-                                                   if snap2 else None)
-                        if snapshot_issue(target, doc_mod) is None:
-                            log(f"[{src['key']}] 导出快照校验通过：快照 {status['snapshot_time']}，"
-                                f"文档最后编辑 {status['doc_modify_time'] or '未知'}")
-                            issue = None
-                            break
-                    else:
-                        log(f"[{src['key']}] ⚠ 副本刷新失败：{str(o2)[-160:]}")
                 wait = SNAP_RETRY_WAIT[min(i, len(SNAP_RETRY_WAIT) - 1)]
-                log(f"[{src['key']}] ⚠ 导出快照过期（{issue}），{wait} 秒后重试第 {i + 2}/{total} 次")
+                log(f"[{src['key']}] ⚠ 导出快照仍过期（{issue}），{wait} 秒后重试第 {i + 2}/{total} 次")
                 time.sleep(wait)
         if issue:
             # 距缓存过期不足 5 分钟时，原地等它过期再导一次，避免整个任务白跑
             snap = xlsx_snapshot_time(target)
             if snap is not None and doc_mod is not None:
                 remain = (snap + timedelta(minutes=SNAP_CACHE_TTL_MIN)
-                          - datetime.now()).total_seconds()
+                          - now_bj()).total_seconds()
                 if 0 < remain <= SNAP_WAIT_MAX_SEC:
                     wait = int(remain) + 20
                     log(f"[{src['key']}] 服务端导出缓存约 {wait} 秒后过期，等待后重新导出一次")
@@ -1466,7 +1471,7 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
         # 只再试 1 次副本重导就收工并给出明确结论。
         art0 = _parse_ts(st.get("artifact_time"))
         doc_mod0 = _parse_ts(st.get("doc_modify_time"))
-        edit_age_min = ((datetime.now() - doc_mod0).total_seconds() / 60) if doc_mod0 else None
+        edit_age_min = ((now_bj() - doc_mod0).total_seconds() / 60) if doc_mod0 else None
         export_stuck_edit = bool(
             art0 and doc_mod0 and (doc_mod0 - art0) > timedelta(minutes=2)
             and edit_age_min is not None and edit_age_min > 20)
@@ -1525,7 +1530,7 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
             # 因此只要成品时间超过阈值，就主动走副本重导，不再依赖 jobId 复用检测
             # （job mark 每次部署会重置，检测不到复用就会一直拿旧快照）。
             code, msg, job, form, art = export_best(src, DATA_DIR / src["file"])
-            art_age = ((datetime.now() - art).total_seconds() / 60) if art else None
+            art_age = ((now_bj() - art).total_seconds() / 60) if art else None
             used_copy = False
             if code != 0:
                 log(f"[{key}] 换缓存键重导失败，改用复制新文档：{str(msg)[-160:]}")
@@ -1567,6 +1572,12 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                 + (f"；{reg2['reason']}" if reg2 else ""))
 
             log_day_diag(key, new_rows, _st2 if isinstance(_st2, dict) else {}, cutoff)
+            # 副本刷新后把解析统计写回 status：否则 meta.per_source 一直留着首轮旧快照的行数
+            if isinstance(_st2, dict):
+                for _k in ("rows", "skipped", "sheet", "ch_filled", "has_prov",
+                           "prov_fallback", "day_fallback", "day_fallback_samples"):
+                    if _k in _st2:
+                        st[_k] = _st2[_k]
             # 副本是在原快照之后复制的，内容不会更旧 → 直接采用，并同步状态留痕
             before_part, before_reg = part, reg
             rows, md, gaps, part, reg = new_rows, md2, gaps2, part2, reg2
@@ -1607,15 +1618,16 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                 if part2:
                     chk.setdefault("verdict", "partial_day_unresolved")
                     if copy_fresh:
-                        # 2026-12-19 23:06 实测：复制副本重导得到全新快照（成品时间=刚才），
-                        # 明细与「日销售」汇总仍只有 3 行小象超市 → 钉钉源表最新版本里确实
-                        # 还没录 12-18 其余渠道，不是导出缓存问题；再等也不会变，直接收工报明原因。
+                        # 副本重导得到全新快照（成品时间=刚才），内容仍不完整：
+                        # 可能是钉钉物化尚未刷新到最新（2026-12-19 实测 23:17 仍只有 3 行、
+                        # 23:29 才变成 444 行），也可能源表当天本来还没录全。措辞不能咬死是
+                        # 「源表没录」，也不能把半截快照发出去；直接收工，稍后重试。
                         chk["source_incomplete"] = True
                         ch_txt2 = "、".join(
                             f"{c['ch']} {c['sales']:,.0f} 元" for c in (part2.get("channels") or [])[:4])
-                        log(f"[{key}] 副本实时重导已拿到全新快照（{st.get('snapshot_time')}），内容仍一致："
-                            f"钉钉源表当前版本里 {part2['date']} 就只有 {part2['rows']} 行"
-                            f"（{ch_txt2 or '—'}）→ 不是导出缓存问题，是源表还没录全，不再空等")
+                        log(f"[{key}] 副本实时重导已拿到全新快照（{st.get('snapshot_time')}），"
+                            f"但 {part2['date']} 仍只有 {part2['rows']} 行（{ch_txt2 or '—'}）："
+                            f"钉钉当前可导出的内容尚不完整（源表未录全或物化尚未刷新），本轮不再空等")
                         break
                     log(f"[{key}] 两次快照的最后一天都只有 {part2['rows']} 行"
                         f"（中位数 {part2['median']}）：导出通道给的是旧物化快照，不可用于构建/发布")
@@ -1638,6 +1650,14 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                             f"（已用 {_elapsed():.0f}/{PARTIAL_WAIT_BUDGET_SEC} 秒，含重导耗时）")
                         time.sleep(w)
                         continue
+                    break
+                if copy_fresh and (md2 is None or md2 < cutoff or gaps2):
+                    chk["source_incomplete"] = True
+                    chk.setdefault("verdict", "source_lag_partial")
+                    log(f"[{key}] 副本实时重导已拿到全新快照（{st.get('snapshot_time')}），但最新销售日仍为 "
+                        f"{md2 or '—'}（截止日 {cutoff}"
+                        + (f"，缺 {','.join(map(str, gaps2))} 日" if gaps2 else "")
+                        + "）：钉钉当前可导出内容尚未包含最新日期（源表未录入或物化未刷新），本轮不再空等")
                     break
                 # 2026-12-17：内容其实已经完整（到截止日、无整天缺、最后一天不少）时，
                 # unchanged 只因渠道断崖告警在重导后仍在。这里必须直接判 channel_regression_warn
@@ -1745,8 +1765,8 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
             chk["verdict_before_partial"] = chk.get("verdict")
             chk["verdict"] = "partial_day_unresolved"
             if chk.get("source_incomplete"):
-                log(f"[{key}] ⚠ 最后一天仍不完整：{part['reason']} → 已实时重导核对："
-                    f"钉钉源表当前版本确实只录了这些行，拒绝发布半截数据（等源表补录后即可）")
+                log(f"[{key}] ⚠ 最后一天仍不完整：{part['reason']} → 已实时重导核对最新快照，"
+                    f"钉钉当前可导出内容确实只有这些行（源表未录全或物化未刷新），拒绝发布半截数据")
             else:
                 log(f"[{key}] ⚠ 最后一天仍不完整：{part['reason']} → 判定导出给的是旧物化快照，"
                     f"拒绝用它构建看板（绝不发历史快照）")
@@ -1890,12 +1910,10 @@ def emit_status(state: str, verdict: str, summary: str, **extra) -> None:
 
 
 def _cst_hm(v) -> str:
-    """把 sync 记录的时间串按北京时间显示（Actions 机是 UTC，存的是 runner 本地时间）。"""
+    """把 sync 记录的时间串格式化成 mm-dd HH:MM（全链路统一北京时间）。"""
     t = _parse_ts(v)
     if not t:
         return "—"
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        t = t + timedelta(hours=8)
     return t.strftime("%m-%d %H:%M")
 
 
@@ -1913,11 +1931,11 @@ def _blocked_summary(db_chk: dict, partial: dict, db_status: dict) -> str:
             head += f"，缺主力渠道 {'、'.join(p['missing_channels'])}"
         if db_chk.get("source_incomplete"):
             snap_hm = str(db_status.get("snapshot_time") or "")[11:16]
-            head += (f"。已用钉钉实时重导核对（最新快照 {snap_hm or '刚刚'}）：「销售数据明细」和"
-                     f"「日销售」汇总里 {p.get('date')} 就只有这些，其余渠道还没录入——"
-                     f"不是导出缓存卡住")
+            head += (f"。已用钉钉实时重导核对（最新快照 {snap_hm or '刚刚'}）："
+                     f"「销售数据明细」和「日销售」汇总里 {p.get('date')} 目前仍只有这些，"
+                     f"可能是钉钉导出/物化尚未刷新到最新，或源表当天其余渠道还没录完")
             return (head + f"。看板保持截至 {lcd}（上一完整日），不会发布半截数据；"
-                    f"把 {p.get('date')} 剩余渠道/商品明细补录到源表并保存后，再点「检查更新」即可发布")
+                    f"待源表补录/钉钉刷新后，再点「检查更新」或等自动任务即可更新")
         if db_chk.get("export_stuck"):
             head += (f"。源表在 {_cst_hm(db_status.get('doc_modify_time'))} 已保存新版本，"
                      f"但钉钉导出成品一直停在 {_cst_hm(db_chk.get('artifact_time'))}，"
@@ -1927,8 +1945,17 @@ def _blocked_summary(db_chk: dict, partial: dict, db_status: dict) -> str:
         return (head + f"。看板保持截至 {lcd}（上一完整日），不会发布半截数据；"
                 f"钉钉导出/源表补齐后，下一次点击或自动运行即可更新")
     verdict = db_chk.get("verdict") or ""
-    return (f"导出内容不可用（{verdict}）：最新销售日 {db_chk.get('max_date') or '—'}，"
-            f"截止日 {cut}；已强制重导 {db_chk.get('refreshed') or 0} 次。"
+    md = db_chk.get("max_date") or "—"
+    gaps = db_chk.get("missing_days") or []
+    if db_chk.get("source_incomplete") or db_chk.get("export_stuck"):
+        snap_hm = str(db_status.get("snapshot_time") or "")[11:16]
+        why = (f"源表本月缺 {'、'.join(map(str, gaps))} 日整天记录" if gaps
+               else f"源表最新只到 {md}，尚未录入/刷新到截止日 {cut}")
+        return (f"{why}（已实时重导核对，最新快照 {snap_hm or '刚刚'}）。"
+                f"看板保持截至 {md}，不会发布未录全的数据；"
+                f"待源表补录或钉钉刷新后，再点「检查更新」或等自动任务即可")
+    return (f"源表内容暂未达到截止日：最新销售日 {md}，截止日 {cut}"
+            f"（已强制重导 {db_chk.get('refreshed') or 0} 次）。"
             f"看板保持上一版，稍后会自动重试")
 
 
@@ -2082,10 +2109,10 @@ def main() -> int:
                 "（可写 2026-12-07 / 12-07 / 7 日 / 7）")
         db_c = (state.get("checks") or {}).get("database") or {}
         if db_c.get("source_incomplete"):
-            log("已中止：钉钉源表当前版本里最后一天本来就只录了这些行（已实时重导核对），"
-                "不是导出缓存问题；版本号保持不变，页面不会误报「数据已更新」。")
-            log("处理：把当天剩余渠道/商品明细补录到源表「销售数据明细」并保存，"
-                "再点页面「检查更新」即可；确认要强行使用当前半截快照可加 --allow-partial-day。")
+            log("已中止：已实时重导核对最新快照，钉钉当前可导出内容仍不完整"
+                "（源表未录全或钉钉物化尚未刷新）；版本号保持不变，页面不会误报「数据已更新」。")
+            log("处理：待源表补录/钉钉刷新后再点「检查更新」或等自动任务；"
+                "确认要强行使用当前快照可加 --allow-partial-day。")
         elif db_c.get("export_stuck"):
             log("已中止：源表已保存新版本但钉钉导出仍停在旧物化，绝不拿历史快照出板；"
                 "版本号保持不变，页面不会误报「数据已更新」。")
@@ -2323,9 +2350,12 @@ def main() -> int:
                         d["rg"][r[6]], r[I_SALES], r[I_VOL]])
     log(f"写出 {csv_path}")
     db_c_end = (state.get("checks") or {}).get("database") or {}
+    _d_ym = agg["dims"]["ym"]
+    _m_sales = sum(r[I_SALES] for r in agg["rows"] if _d_ym[r[0]] == cur_ym)
     emit_status("ok", db_c_end.get("verdict") or "fresh",
                 f"数据已更新至 {max_d.isoformat() if max_d else '—'}"
-                f"（{cur_ym} 累计 {total_sales:,.0f} 元，{len(merged):,} 行）",
+                f"（{int(cur_ym[5:7])}月销售额 {_m_sales/1e4:,.1f} 万元，"
+                f"源表合并明细 {len(merged):,} 行）",
                 cutoff=cutoff.isoformat(),
                 max_date=max_d.isoformat() if max_d else None,
                 doc_last_edit=db_c_end.get("doc_last_edit") or db_status.get("doc_modify_time"),
