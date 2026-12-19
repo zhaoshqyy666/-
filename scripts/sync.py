@@ -525,6 +525,31 @@ def fetch_source(src: dict) -> dict:
                     f"文档最后编辑 {status['doc_modify_time'] or '未知'}")
                 break
             if i < total - 1:
+                # 2026-12-19：文档改动已过去 >20 分钟、导出成品又远早于改动（artifact_age 超阈值），
+                # 说明钉钉物化卡住了——等 90 秒也不会变。直接复制新文档刷一次，省掉无谓空等。
+                old_issue = (doc_mod is not None
+                             and (datetime.now() - doc_mod) > timedelta(minutes=20)
+                             and (status.get("artifact_age_min") or 0) > ARTIFACT_STALE_MIN)
+                if old_issue and not status.get("refreshed_by_copy"):
+                    log(f"[{src['key']}] ⚠ 导出快照过期（{issue}），且文档改动已过 20 分钟、"
+                        f"成品 {status.get('artifact_age_min')} 分钟前：不等待，直接复制新文档强制刷新")
+                    c2, o2, j2 = export_via_copy(src["node"], target)
+                    if c2 == 0 and target.exists() and target.stat().st_size > 50_000:
+                        log(f"[{src['key']}] 副本刷新成功，新 jobId {j2 or '?'}")
+                        out = o2
+                        status["refreshed_by_copy"] = True
+                        if j2:
+                            status["export_job_id"] = j2
+                        snap2 = xlsx_snapshot_time(target)
+                        status["snapshot_time"] = (snap2.strftime("%Y-%m-%d %H:%M:%S")
+                                                   if snap2 else None)
+                        if snapshot_issue(target, doc_mod) is None:
+                            log(f"[{src['key']}] 导出快照校验通过：快照 {status['snapshot_time']}，"
+                                f"文档最后编辑 {status['doc_modify_time'] or '未知'}")
+                            issue = None
+                            break
+                    else:
+                        log(f"[{src['key']}] ⚠ 副本刷新失败：{str(o2)[-160:]}")
                 wait = SNAP_RETRY_WAIT[min(i, len(SNAP_RETRY_WAIT) - 1)]
                 log(f"[{src['key']}] ⚠ 导出快照过期（{issue}），{wait} 秒后重试第 {i + 2}/{total} 次")
                 time.sleep(wait)
