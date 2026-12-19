@@ -1744,8 +1744,12 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
         if part:
             chk["verdict_before_partial"] = chk.get("verdict")
             chk["verdict"] = "partial_day_unresolved"
-            log(f"[{key}] ⚠ 最后一天仍不完整：{part['reason']} → 判定导出给的是旧物化快照，"
-                f"拒绝用它构建看板（绝不发历史快照）")
+            if chk.get("source_incomplete"):
+                log(f"[{key}] ⚠ 最后一天仍不完整：{part['reason']} → 已实时重导核对："
+                    f"钉钉源表当前版本确实只录了这些行，拒绝发布半截数据（等源表补录后即可）")
+            else:
+                log(f"[{key}] ⚠ 最后一天仍不完整：{part['reason']} → 判定导出给的是旧物化快照，"
+                    f"拒绝用它构建看板（绝不发历史快照）")
         st["content_check"] = chk
         checks[key] = chk
         out.append((src, rows))
