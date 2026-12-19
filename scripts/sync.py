@@ -1651,13 +1651,25 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                         time.sleep(w)
                         continue
                     break
-                if copy_fresh and (md2 is None or md2 < cutoff or gaps2):
-                    chk["source_incomplete"] = True
-                    chk.setdefault("verdict", "source_lag_partial")
-                    log(f"[{key}] 副本实时重导已拿到全新快照（{st.get('snapshot_time')}），但最新销售日仍为 "
-                        f"{md2 or '—'}（截止日 {cutoff}"
-                        + (f"，缺 {','.join(map(str, gaps2))} 日" if gaps2 else "")
-                        + "）：钉钉当前可导出内容尚未包含最新日期（源表未录入或物化未刷新），本轮不再空等")
+                if copy_fresh and md2 is not None and (md2 < cutoff or gaps2):
+                    # 区分两种「没到截止日」：
+                    #  ① 本月中间有整天缺口（如已有 12-18 却缺 12-15）→ 源表确实漏录，拒绝出板；
+                    #  ② 只是最新完整日之后的日子还没录（截止日默认＝昨天，早上常还没录完）→
+                    #     内容本身完整可用，按源表最新可用日（max_date）出板，页面照实标注滞后天数。
+                    _cut_ym = cutoff.strftime("%Y-%m")
+                    _internal = ([d for d in gaps2 if d <= md2.day]
+                                 if md2.strftime("%Y-%m") == _cut_ym else [])
+                    if _internal:
+                        chk["source_incomplete"] = True
+                        chk["verdict"] = "missing_days_unresolved"
+                        chk["internal_gaps"] = _internal
+                        log(f"[{key}] 副本实时重导已拿到全新快照（{st.get('snapshot_time')}），但本月中间缺 "
+                            f"{','.join(map(str, _internal))} 日整天记录：拒绝出板（等源表补录/物化刷新）")
+                        break
+                    chk["verdict"] = "source_lag_confirmed"
+                    log(f"[{key}] 副本实时重导已拿到全新快照（{st.get('snapshot_time')}），最新完整销售日 "
+                        f"{md2} 早于截止日 {cutoff}：" + "原因是截止日数据尚未录入/物化；"
+                        "内容完整可用，按源表最新可用日出板（页面标注滞后天数，后续自动重试）")
                     break
                 # 2026-12-17：内容其实已经完整（到截止日、无整天缺、最后一天不少）时，
                 # unchanged 只因渠道断崖告警在重导后仍在。这里必须直接判 channel_regression_warn
@@ -2085,7 +2097,7 @@ def main() -> int:
     BAD_FRESH_VERDICTS = {
         "partial_day_unresolved", "channel_frozen", "refresh_failed",
         "refresh_read_failed", "refresh_empty", "lag_unverified",
-        "source_lag_partial",
+        "source_lag_partial", "missing_days_unresolved",
     }
     bad_fresh = [(k, c) for k, c in (state.get("checks") or {}).items()
                  if c.get("verdict") in BAD_FRESH_VERDICTS]
@@ -2167,7 +2179,7 @@ def main() -> int:
     # 「本次抓取可能未取到源表最新数据 / 本页可能缺少最近一两天」的假警报。
     if db_chk.get("verdict") in ("lag_unverified", "refresh_failed", "refresh_read_failed",
                                  "refresh_empty", "source_lag_partial", "channel_frozen",
-                                 "partial_day_unresolved"):
+                                 "partial_day_unresolved", "missing_days_unresolved"):
         content_watch["suspect"] = True
         content_watch["partial_day"] = db_chk.get("partial_day")
         # 2026-12-14：内容明明已经到截止日（12-13），这里却照模板写「未达截止日」，
@@ -2187,11 +2199,15 @@ def main() -> int:
         _reg_r = ((db_chk.get("channel_regression") or {}).get("reason") or "")
         log(f"[database] 内容门禁：渠道级断崖告警（{_reg_r}）；内容已到截止日且完整，"
             "仅告警留痕、照常出板（不置 suspect）")
+    elif db_chk.get("verdict") == "missing_days_unresolved":
+        content_watch["missing_days"] = db_chk.get("internal_gaps") or db_chk.get("missing_days")
+        log(f"[database] 内容门禁：本月中间缺整天记录 {content_watch['missing_days']}，"
+            f"拒绝出板（等源表补录/物化刷新）")
     elif db_chk.get("verdict") == "source_lag_confirmed":
         log(f"[database] 内容门禁：源表尚未录入 {db_chk.get('cutoff')}"
-            f"（最新销售日 {db_chk.get('max_date')}；源表最后编辑 "
-            f"{db_chk.get('doc_last_edit') or '—'}，导出成品 "
-            f"{content_watch.get('artifact_time') or '—'} 已包含该改动 → 非导出通道问题）")
+            f"（最新完整销售日 {db_chk.get('max_date')}；导出成品 "
+            f"{content_watch.get('artifact_time') or '—'} 已包含最新改动 → 非导出通道问题）；"
+            f"按最新可用日出板，页面会标注滞后天数")
     elif db_chk.get("verdict") == "day_gap_confirmed":
         content_watch["missing_days"] = db_chk.get("missing_days")
         log(f"[database] 内容门禁：本月仍有整天缺记录 {db_chk.get('missing_days')}，"
@@ -2352,10 +2368,14 @@ def main() -> int:
     db_c_end = (state.get("checks") or {}).get("database") or {}
     _d_ym = agg["dims"]["ym"]
     _m_sales = sum(r[I_SALES] for r in agg["rows"] if _d_ym[r[0]] == cur_ym)
+    _lag_note = ""
+    if max_d and max_d < cutoff:
+        _lag_note = (f"；{cutoff.isoformat()} 源表尚未录入/刷新（滞后 {(cutoff - max_d).days} 天），"
+                     f"后续自动重试补齐")
     emit_status("ok", db_c_end.get("verdict") or "fresh",
                 f"数据已更新至 {max_d.isoformat() if max_d else '—'}"
                 f"（{int(cur_ym[5:7])}月销售额 {_m_sales/1e4:,.1f} 万元，"
-                f"源表合并明细 {len(merged):,} 行）",
+                f"源表合并明细 {len(merged):,} 行{_lag_note}）",
                 cutoff=cutoff.isoformat(),
                 max_date=max_d.isoformat() if max_d else None,
                 doc_last_edit=db_c_end.get("doc_last_edit") or db_status.get("doc_modify_time"),
