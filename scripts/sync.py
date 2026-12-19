@@ -1272,12 +1272,26 @@ def partial_day_issue(rows: list[dict], cutoff: date) -> dict | None:
 
     if ratio >= DAY_ROW_RATIO and not missing:
         return None
+    # 2026-12-19：把当天实际销售额/渠道与「上一完整日」一起带出来，状态文件/页面才能
+    # 一句话说清「12-18 只录到小象超市 3 行 8,617.5 元、缺多多买菜；看板保持 12-17」。
+    day_sales = 0.0
+    day_ch: dict[str, float] = {}
+    for r in rows:
+        if row_date(r) == target:
+            s_ = float(r.get("sales") or 0)
+            day_sales += s_
+            c_ = str(r.get("ch") or "") or "未知渠道"
+            day_ch[c_] = day_ch.get(c_, 0.0) + s_
     return {
         "date": target.isoformat(),
         "rows": cnt,
+        "sales": round(day_sales, 2),
+        "channels": [{"ch": k, "sales": round(v, 2)} for k, v in
+                     sorted(day_ch.items(), key=lambda kv: -kv[1])],
         "median": med,
         "ratio": round(ratio, 3),
         "missing_channels": missing,
+        "last_complete_date": prior_days[-1].isoformat() if prior_days else None,
         "window": [d.isoformat() for d in prior_days],
         "reason": (
             f"最新销售日 {target} 仅 {cnt} 行，近 {len(prior_days)} 天中位数 {med} 行"
@@ -1400,6 +1414,16 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
         first = True
         budget = CONTENT_WAIT_BUDGET_SEC
         t_loop = time.monotonic()
+        # 2026-12-19：首轮导出成品的真实时间（钉钉物化时间）与文档最后保存时间。
+        # 目的：识别「源表已保存新版本，但钉钉导出卡在旧物化」——此时把 300 秒预算等完
+        # 没有任何意义（页面表现为一直卡在第 9 步）。文档改动已过 20 分钟还刷不出来，
+        # 只再试 1 次副本重导就收工并给出明确结论。
+        art0 = _parse_ts(st.get("artifact_time"))
+        doc_mod0 = _parse_ts(st.get("doc_modify_time"))
+        edit_age_min = ((datetime.now() - doc_mod0).total_seconds() / 60) if doc_mod0 else None
+        export_stuck_edit = bool(
+            art0 and doc_mod0 and (doc_mod0 - art0) > timedelta(minutes=2)
+            and edit_age_min is not None and edit_age_min > 20)
 
         def _elapsed() -> float:
             """从进入门禁循环起的墙钟耗时。
@@ -1531,6 +1555,15 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
                     chk.setdefault("verdict", "partial_day_unresolved")
                     log(f"[{key}] 两次快照的最后一天都只有 {part2['rows']} 行"
                         f"（中位数 {part2['median']}）：导出通道给的是旧物化快照，不可用于构建/发布")
+                    # 2026-12-19：源表在文档里已保存新版本（如 12-19 09:43 version 3609），
+                    # 但钉钉导出始终停在 12-18 21:54 的旧物化（五次导出+两次副本逐字节相同）。
+                    # 文档改动都过去 20 分钟以上了，再等 90 秒×N 轮也是白等——直接收工并写明原因。
+                    if export_stuck_edit and chk["refreshed"] >= 1:
+                        chk["export_stuck"] = True
+                        log(f"[{key}] 源表文档在 {doc_mod0:%m-%d %H:%M} 已保存新版本，但导出成品一直停在 "
+                            f"{art0:%m-%d %H:%M}（保存已过 {edit_age_min:.0f} 分钟、强制重导 "
+                            f"{chk['refreshed']} 次内容不变）：判定钉钉导出物化卡在旧版本，不再空等")
+                        break
                     # 2026-11-25 实测：11:35 的刷新拿到 166,055 行，11:38 的第二次刷新就拿到
                     # 166,466 行（11-24 多多买菜 411 行）。平台物化状态会在几分钟内翻转，
                     # 所以不能「两次一致」就收工，必须在预算内继续等待 + 强制重导。
@@ -1640,6 +1673,10 @@ def enforce_content_freshness(loaded: list[tuple[dict, list[dict]]],
         chk["missing_days"] = gaps
         chk["partial_day"] = part
         chk["channel_regression"] = reg
+        chk["doc_last_edit"] = st.get("doc_modify_time")
+        chk["artifact_time"] = (art0.strftime("%Y-%m-%d %H:%M:%S")
+                                if art0 else st.get("artifact_time"))
+        chk["export_stuck"] = bool(chk.get("export_stuck"))
         if part:
             chk["verdict_before_partial"] = chk.get("verdict")
             chk["verdict"] = "partial_day_unresolved"
@@ -1762,6 +1799,64 @@ def freshness_suspect(cutoff: date, max_d, stat: dict, prev_meta: dict):
     return None
 
 
+def emit_status(state: str, verdict: str, summary: str, **extra) -> None:
+    """写出本次同步结论 logs/last_update.json（工作流随后写到 gh-pages 根，页面直接读）。
+
+    2026-12-19：此前门禁拦下后页面只显示「第 9 步卡住 + 更新未完成」，看不出真实原因
+    （当天是钉钉导出停在 12-18 21:54 旧物化，导出里 12-18 只有小象超市 3 行）。
+    """
+    data = {
+        "at": datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S"),
+        "run_id": os.environ.get("GITHUB_RUN_ID") or "",
+        "event": os.environ.get("GITHUB_EVENT_NAME") or "",
+        "state": state, "verdict": verdict or "", "summary": summary or "",
+    }
+    for k, v in extra.items():
+        if v is not None:
+            data[k] = v
+    try:
+        (LOG_DIR / "last_update.json").write_text(
+            json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        log(f"写 last_update.json 失败：{e}")
+
+
+def _cst_hm(v) -> str:
+    """把 sync 记录的时间串按北京时间显示（Actions 机是 UTC，存的是 runner 本地时间）。"""
+    t = _parse_ts(v)
+    if not t:
+        return "—"
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        t = t + timedelta(hours=8)
+    return t.strftime("%m-%d %H:%M")
+
+
+def _blocked_summary(db_chk: dict, partial: dict, db_status: dict) -> str:
+    """把门禁拒绝原因翻成一句人话（页面直接显示）。"""
+    cut = str(db_chk.get("cutoff") or "")
+    p = partial or {}
+    lcd = p.get("last_complete_date") or db_chk.get("max_date") or "上一完整日"
+    if p:
+        ch_txt = "、".join(f"{c['ch']} {c['sales']:,.0f} 元"
+                           for c in (p.get("channels") or [])[:4])
+        head = (f"源表 {p.get('date')} 只录到 {p.get('rows')} 行"
+                + (f"（{ch_txt}）" if ch_txt else ""))
+        if p.get("missing_channels"):
+            head += f"，缺主力渠道 {'、'.join(p['missing_channels'])}"
+        if db_chk.get("export_stuck"):
+            head += (f"。源表在 {_cst_hm(db_status.get('doc_modify_time'))} 已保存新版本，"
+                     f"但钉钉导出成品一直停在 {_cst_hm(db_chk.get('artifact_time'))}，"
+                     f"强制重导 {db_chk.get('refreshed') or 0} 次内容都不变（钉钉导出卡在旧物化）")
+        else:
+            head += "，当天数据还没录全"
+        return (head + f"。看板保持截至 {lcd}（上一完整日），不会发布半截数据；"
+                f"钉钉导出/源表补齐后，下一次点击或自动运行即可更新")
+    verdict = db_chk.get("verdict") or ""
+    return (f"导出内容不可用（{verdict}）：最新销售日 {db_chk.get('max_date') or '—'}，"
+            f"截止日 {cut}；已强制重导 {db_chk.get('refreshed') or 0} 次。"
+            f"看板保持上一版，稍后会自动重试")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-download", action="store_true")
@@ -1801,6 +1896,12 @@ def main() -> int:
         log("原因：钉钉 sheet export 会复用同一文档已完成的导出任务（实测约 40 分钟），"
             "文档改动不会使其失效。")
         log("处理：等 15–45 分钟让缓存过期后重跑；确需强制使用当前快照可加 --allow-stale-export。")
+        _s0 = stale_srcs[0]
+        emit_status("blocked", "stale_export",
+                    f"导出快照过期：{_s0.get('snapshot_issue') or '快照早于文档最后编辑'}；"
+                    "看板保持上一版，稍后会自动重试",
+                    doc_last_edit=_s0.get("doc_modify_time"),
+                    artifact_time=_s0.get("artifact_time"))
         return 6
 
     def load_state():
@@ -1908,6 +2009,20 @@ def main() -> int:
             "版本号保持不变，页面不会误报「数据已更新」。")
         log("处理：等钉钉导出缓存刷新后重跑；"
             "确认要强行使用当前快照可加 --allow-partial-day。")
+        db_c = (state.get("checks") or {}).get("database") or {}
+        db_s = next((x for x in statuses if x.get("key") == "database"), {})
+        _part = db_c.get("partial_day") or {}
+        emit_status("blocked", db_c.get("verdict") or "blocked",
+                    _blocked_summary(db_c, _part, db_s),
+                    cutoff=str(db_c.get("cutoff") or ""),
+                    max_date=db_c.get("max_date"),
+                    doc_last_edit=db_c.get("doc_last_edit") or db_s.get("doc_modify_time"),
+                    artifact_time=db_c.get("artifact_time") or db_s.get("artifact_time"),
+                    refreshed=db_c.get("refreshed"),
+                    export_stuck=bool(db_c.get("export_stuck")),
+                    partial_day=_part or None,
+                    last_complete_date=_part.get("last_complete_date"),
+                    missing_days=db_c.get("missing_days") or None)
         return 6
 
     # 【内容新鲜度留痕】判定已在 load_state() 的内容门禁里完成（复制新文档强制重导），
@@ -2120,12 +2235,26 @@ def main() -> int:
                         d["prov"][r[3]], d["cat"][r[4]], d["item"][r[5]],
                         d["rg"][r[6]], r[I_SALES], r[I_VOL]])
     log(f"写出 {csv_path}")
+    db_c_end = (state.get("checks") or {}).get("database") or {}
+    emit_status("ok", db_c_end.get("verdict") or "fresh",
+                f"数据已更新至 {max_d.isoformat() if max_d else '—'}"
+                f"（{cur_ym} 累计 {total_sales:,.0f} 元，{len(merged):,} 行）",
+                cutoff=cutoff.isoformat(),
+                max_date=max_d.isoformat() if max_d else None,
+                doc_last_edit=db_c_end.get("doc_last_edit") or db_status.get("doc_modify_time"),
+                artifact_time=db_c_end.get("artifact_time") or db_status.get("artifact_time"),
+                data_ver=data_ver, rows_raw=len(merged), total_sales=round(total_sales, 2))
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except SystemExit:
+        raise
     except Exception:  # noqa: BLE001
         log("同步失败:\n" + traceback.format_exc())
+        emit_status("error", "exception",
+                    "同步脚本异常：" + traceback.format_exc().strip().splitlines()[-1][:200])
+        sys.exit(1)
         sys.exit(1)

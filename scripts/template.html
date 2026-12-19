@@ -5444,9 +5444,28 @@ onDomReady(function(){
 
   var curRunId = null;
 
+  /* 本次更新结论（工作流写到 gh-pages 根的 last_update.json）：让页面说清「为什么没更新」，
+     不再只弹一句「未完成」让人以为卡死。读不到/还是上一轮的 → 返回 null 走兜底文案。 */
+  function fetchLastUpdate(runId){
+    return fetch('last_update.json?_t=' + Date.now(), { cache: 'no-store' })
+      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(j){
+        if(!j) return null;
+        if(j.run_id && runId && String(j.run_id) !== String(runId)) return null;
+        return j;
+      })
+      .catch(function(){ return null; });
+  }
+  function fetchLiveVersion(){
+    return fetch('version.txt?_t=' + Date.now(), { cache: 'no-store' })
+      .then(function(r){ return r.ok ? r.text() : ''; })
+      .then(function(t){ return String(t || '').trim(); })
+      .catch(function(){ return ''; });
+  }
+
   function poll(){
     if(!polling) return;
-    if(Date.now() - pollStart > 8*60*1000){ stopPoll(); toastCloud('抓取耗时较长，可稍后刷新页面查看结果。', 9000); return; }
+    if(Date.now() - pollStart > 12*60*1000){ stopPoll(); toastCloud('抓取耗时较长，可稍后刷新页面查看结果。', 9000); return; }
     var viaProxy = !!(PROXY && PROXY.indexOf('http') === 0);
     var task = viaProxy
       ? proxyStatus(curRunId).then(function(res){ return { run: res && res.run, steps: res && res.steps }; })
@@ -5476,10 +5495,13 @@ onDomReady(function(){
           var line = '正在抓取钉钉源数据…';
           if(sp && sp.cur){
             line = '第 <b>' + sp.curN + '/' + sp.total + '</b> 步 · ' + esc(stepText(sp.cur.name));
-            /* 源表没录完时，这一步会原地等补录：给出预期，别让人以为卡死 */
-            if(sp.cur.name.indexOf('抓取源数据') === 0
-               && Date.now() - pollStart > 60000){
-              line += '<br><span style="opacity:.75">正在核对源表是否录全，通常半分钟内出结论</span>';
+            /* 源表没录完时这一步会重导+等待：实时说清在核对什么、最多多久，别让人以为卡死 */
+            if(sp.cur.name.indexOf('抓取源数据') === 0){
+              var wsec = Math.floor((Date.now() - pollStart) / 1000);
+              if(wsec > 20){
+                line += '<br><span style="opacity:.8">正在核对源表最后一天是否录全（已用 ' + wsec
+                  + ' 秒）；最长约 5 分钟必给结论，不会无限等待</span>';
+              }
             }
           } else if(sp && sp.total){
             line = '第 <b>' + sp.curN + '/' + sp.total + '</b> 步';
@@ -5498,26 +5520,39 @@ onDomReady(function(){
       }
 
       if(run.status === 'completed'){
-        if(run.conclusion === 'success'){
-          stopPoll();
-          toastCloud('云端任务完成，正在载入最新版本…', 5000);
-          /* 刷新必须保留当前筛选参数（?y=&m=&c=&o=&p=），否则点一次更新筛选就被清空 */
-          setTimeout(function(){
-            var href = location.href.replace(/[?&]_r=\d+/g, '');
-            href = href + (href.indexOf('?') >= 0 ? '&' : '?') + '_r=' + Date.now();
-            location.replace(href);
-          }, 1200);
-        }else{
-          stopPoll();
-          var steps2 = res.steps || [];
-          var failedStep = null;
-          for(var k = 0; k < steps2.length; k++){ if(steps2[k].conclusion === 'failure') failedStep = steps2[k].name; }
-          var why = failedStep ? ('卡在「' + esc(stepText(failedStep)) + '」') : ('结论：' + run.conclusion);
-          /* 源表没录完是最常见原因：给明确结论，别让人以为是系统坏了 */
+        stopPoll();
+        var steps2 = res.steps || [];
+        var failedStep = null;
+        for(var k = 0; k < steps2.length; k++){ if(steps2[k].conclusion === 'failure') failedStep = steps2[k].name; }
+        fetchLastUpdate(run.id).then(function(st){
+          var msg = (st && st.summary) ? String(st.summary) : '';
+          if(run.conclusion === 'success'){
+            /* 成功不等于一定有新版本：数据没变/门禁保持上一版时 SIG 不变，不会发布。
+               先对一下线上 version.txt 是否真的换了版本，再决定刷新还是如实告知。 */
+            fetchLiveVersion().then(function(v){
+              var curBuild = (document.querySelector('meta[name="wb-build"]') || {}).content || '';
+              if(v && curBuild && v !== curBuild){
+                toastCloud('云端任务完成，正在载入最新版本…', 5000);
+                /* 刷新必须保留当前筛选参数（?y=&m=&c=&o=&p=），否则点一次更新筛选就被清空 */
+                setTimeout(function(){
+                  var href = location.href.replace(/[?&]_r=\d+/g, '');
+                  href = href + (href.indexOf('?') >= 0 ? '&' : '?') + '_r=' + Date.now();
+                  location.replace(href);
+                }, 1200);
+                return;
+              }
+              toastCloud('已是最新：' + (msg ? esc(msg) : '云端结果与当前页面一致，无需刷新')
+                + '<br><span style="opacity:.75">已用 ' + fmtDur(Date.now() - pollStart) + '</span>', 16000);
+            });
+            return;
+          }
+          var why = msg ? esc(msg)
+            : (failedStep ? ('卡在「' + esc(stepText(failedStep)) + '」') : ('结论：' + run.conclusion));
+          /* 具体原因优先取 last_update.json（如源表 12-18 仅 3 行小象超市、钉钉导出卡旧物化） */
           toastCloud('本次更新未完成：' + why
-            + '。<br><span style="opacity:.75">已保留上一版数据不动；多半是源表当天还没录完（门禁会拒绝发布半截数据），'
-            + '系统每半小时会自动重试。</span>', 18000, true);
-        }
+            + '<br><span style="opacity:.75">已保留上一版数据不动，系统每半小时会自动重试；'
+            + '点这里可关闭。</span>', 24000, true);
+        });
         return;
       }
       setTimeout(poll, viaProxy ? 2500 : 6000);

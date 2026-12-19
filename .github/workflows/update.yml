@@ -226,6 +226,47 @@ jobs:
               print('认证包已回写 Secret, HTTP', resp.status, 'len=', len(val))
           PYEOF
 
+      # 2026-12-19：把本次更新结论写到 gh-pages 根的 last_update.json，页面点「检查更新」后能读到
+      # 明确原因（此前第 9 步等 5 分钟只弹一句「未完成」，看不出是钉钉导出卡在旧物化）。
+      # 必须放在「发布到 gh-pages」之前：那一步会清空工作目录（含 logs/）。
+      - name: 写回本次更新结论（页面显示原因）
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, datetime, json, os, urllib.request
+          tok, repo = os.environ['GH_TOKEN'], os.environ['GITHUB_REPOSITORY']
+          run_id = os.environ.get('GITHUB_RUN_ID', '')
+          api = 'https://api.github.com/repos/%s/contents/last_update.json' % repo
+          hdr = {'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github+json',
+                 'User-Agent': 'dashboard-update'}
+          p = 'logs/last_update.json'
+          if os.path.exists(p):
+              with open(p, encoding='utf-8') as f:
+                  data = json.load(f)
+          else:
+              data = {'state': 'error', 'verdict': 'no_result',
+                      'summary': '本次更新没有产出结果（可能钉钉授权失效或前置步骤异常），看板保持上一版；稍后会自动重试'}
+          data.setdefault('at', datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S'))
+          data['run_id'] = data.get('run_id') or run_id
+          data['run_url'] = 'https://github.com/%s/actions/runs/%s' % (repo, run_id)
+          body = base64.b64encode(json.dumps(data, ensure_ascii=False).encode('utf-8')).decode()
+          sha = None
+          try:
+              r = urllib.request.urlopen(urllib.request.Request(api + '?ref=gh-pages&t=' + run_id, headers=hdr), timeout=20)
+              sha = json.load(r).get('sha')
+          except Exception:
+              pass
+          payload = {'message': 'chore: 更新本次抓取结论（run %s）' % run_id, 'content': body, 'branch': 'gh-pages'}
+          if sha:
+              payload['sha'] = sha
+          req = urllib.request.Request(api, data=json.dumps(payload).encode('utf-8'), method='PUT',
+              headers={**hdr, 'Content-Type': 'application/json'})
+          with urllib.request.urlopen(req, timeout=30) as r:
+              print('last_update.json 已写入 gh-pages, HTTP', r.status)
+          PY
+
       - name: 发布到 gh-pages 分支
         run: |
           git config user.name "github-actions[bot]"
