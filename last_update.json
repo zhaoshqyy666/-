@@ -1,15 +1,1 @@
-{
- "at": "2026-12-20 01:34:33",
- "run_id": "50517925631",
- "event": "workflow_dispatch",
- "state": "ok",
- "verdict": "channel_regression_warn",
- "summary": "数据已更新至 2026-12-18（12月销售额 321.1 万元，源表合并明细 197,965 行）",
- "cutoff": "2026-12-18",
- "max_date": "2026-12-18",
- "doc_last_edit": "2026-12-19 09:42:57",
- "artifact_time": "2026-12-19 23:29:03",
- "data_ver": "c725016be9",
- "rows_raw": 197965,
- "total_sales": 126879039.09
-}
+{"at": "2026-12-20 01:49:25", "run_id": "50519410425", "event": "workflow_dispatch", "state": "ok", "verdict": "source_lag_confirmed", "summary": "数据已更新至 2026-12-18（12月销售额 321.1 万元，源表合并明细 197,965 行；2026-12-19 源表尚未录入/刷新（滞后 1 天），后续自动重试补齐）", "cutoff": "2026-12-19", "max_date": "2026-12-18", "doc_last_edit": "2026-12-19 09:42:57", "artifact_time": "2026-12-19 23:29:03", "data_ver": "c725016be9", "rows_raw": 197965, "total_sales": 126879039.09, "run_url": "https://github.com/zhaoshqyy666/-/actions/runs/50519410425"}
