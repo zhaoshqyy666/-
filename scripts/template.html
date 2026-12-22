@@ -1212,6 +1212,8 @@ const YM = D.dims.ym, CH = D.dims.ch, OW = D.dims.owner, PV = D.dims.prov, CA = 
 const RG = D.dims.rg || [];
 const CUT = D.cut || null;
 const CLOSED = D.closed || ['美团优选','淘宝买菜'];
+/* 关闭渠道→停售年份（与 build_dashboard.CLOSED_CH_YEAR 一致）：可比口径只剔「今年以前已停售」的渠道 */
+const CLOSED_YEAR = D.closedYear || {'美团优选':2025,'淘宝买菜':2025,'京东拼拼':2026,'知花知果':2026};
 const TARGETS = D.targets || {};
 const META = D.meta || {};
 const PARTIAL = !!(META.columns && META.columns.month_partial);
@@ -1628,13 +1630,17 @@ function computeKPI(st){
     accLast += last[ymKey(y-1,kk)] || 0;
   }
 
-  /* 可比口径：剔除已停售渠道后的累计同比。
-     停售渠道按数据自动识别（窗口最后一个月已无销售、去年同期仍有销售），
-     写死列表会漏掉后来停掉的渠道（知花知果 2026-09、京东拼拼 2025-12），
-     那样「可比口径」里还留着已停售渠道的下滑，与 03 的「停售」标记自相矛盾 */
+  /* 可比口径：剔除「今年以前已停售」渠道后的累计同比。
+     ① 今年才停售的渠道（2026 年的京东拼拼、知花知果）去年同期仍正常经营，
+        其减少是本年真实经营下滑，保留在可比口径里（停售年份 ≥ 本年 → 不剔）；
+     ② 今年仍有销售的渠道不算已关闭；其余按「窗口末月无销售、去年同期有销售」自动补位。
+     与 Python compute_kpi 逐字一致 */
   var closed = [];
   for(var ci=0;ci<CLOSED.length;ci++){
-    if(!st.chs.length || st.chs.indexOf(CLOSED[ci]) >= 0) closed.push(CLOSED[ci]);
+    var c0 = CLOSED[ci];
+    if(st.chs.length && st.chs.indexOf(c0) < 0) continue;
+    var cy0 = CLOSED_YEAR[c0];
+    if(cy0 === undefined || cy0 === null || cy0 < y) closed.push(c0);
   }
   /* 窗口末月没跑完时（12-01 只有 1 天），回退到上一个完整月判停售：
      否则「还没开卖」会被判成「已关闭」，可比口径虚高。与 Python compute_kpi 的 ref_m 一致 */
@@ -1643,8 +1649,10 @@ function computeKPI(st){
      && CUT.day < CUT.daysInMonth && maxM > 1) refM = maxM - 1;
   var lastYm = ymKey(y, refM);
   var chCurLast = Object.create(null), chLastWin = Object.create(null);
+  var curYearCh = Object.create(null);
   var allCurRows = filterRows(st.year, null, st.ows, st.provs);
   for(var ac2=0; ac2<allCurRows.length; ac2++){
+    curYearCh[allCurRows[ac2].ch] = 1;
     if(allCurRows[ac2].ym === lastYm)
       chCurLast[allCurRows[ac2].ch] = (chCurLast[allCurRows[ac2].ch] || 0) + allCurRows[ac2].s;
   }
@@ -1654,10 +1662,16 @@ function computeKPI(st){
     if(bm >= 1 && bm <= refM)
       chLastWin[allLastRows[al2].ch] = (chLastWin[allLastRows[al2].ch] || 0) + allLastRows[al2].s;
   }
+  var kept = [];
   for(var cn2 in chLastWin){
     if(chLastWin[cn2] > 0 && !chCurLast[cn2] && closed.indexOf(cn2) < 0
-       && (!st.chs.length || st.chs.indexOf(cn2) >= 0)) closed.push(cn2);
+       && (!st.chs.length || st.chs.indexOf(cn2) >= 0)){
+      var cy2 = CLOSED_YEAR[cn2];
+      if((cy2 !== undefined && cy2 !== null && cy2 >= y) || curYearCh[cn2]){ kept.push(cn2); continue; }
+      closed.push(cn2);
+    }
   }
+  kept.sort(function(a,b){ return (chLastWin[b]-chLastWin[a]) || (a < b ? -1 : a > b ? 1 : 0); });
   var closedCurMap = closed.length ? monthMap(filterRows(st.year, closed, st.ows, st.provs)) : {};
   var closedLastMap = closed.length ? monthMap(filterRows(String(y-1), closed, st.ows, st.provs, true)) : {};
   var closedCur = 0, closedLast = 0;
@@ -1669,7 +1683,7 @@ function computeKPI(st){
   var ex = {
     acc: exAcc, accLast: exAccLast, diff: exAcc - exAccLast,
     rate: exAccLast > 0 ? (exAcc - exAccLast)/exAccLast : null,
-    closedCur: closedCur, closedLast: closedLast, channels: closed
+    closedCur: closedCur, closedLast: closedLast, channels: closed, kept: kept
   };
   /* 月度（所选月份窗口）可比口径：首屏月度同比同样被停售渠道拖住 */
   function winSum(mp, yy){
@@ -2434,10 +2448,15 @@ function renderP1(st){
     h += '<div class="k-value '+dirCls(ex.diff)+'">'+fmtWanSignedF(ex.diff)+'</div>';
   }
   /* 只写数量＋首个渠道：塞进「本期仍含 5.9 万未计入」会把 161px 高的卡片挤爆（实测溢出到卡外） */
-  var chList = (ex.channels && ex.channels.length) ? ex.channels : CLOSED;
-  var exNote = '已剔除关闭渠道 ' + chList.length + ' 个' + (chList.length > 1
-    ? '（' + esc(chList[0]) + '等）' : '（' + esc(chList[0]) + '）');
-  h += '<div class="k-note" title="已剔除：' + esc(chList.join('、')) + '">' + exNote + '</div>'
+  var chList = ex.channels || [];
+  var keptList = ex.kept || [];
+  var exNote = chList.length
+    ? ('已剔除关闭渠道 ' + chList.length + ' 个' + (chList.length > 1
+        ? '（' + esc(chList[0]) + '等）' : '（' + esc(chList[0]) + '）'))
+    : '所选范围无已关闭渠道';
+  var exTip = chList.length ? ('已剔除：' + chList.join('、')) : '所选渠道里没有已关闭渠道';
+  if(keptList.length) exTip += '；本年才停售仍计入可比：' + keptList.join('、');
+  h += '<div class="k-note" title="' + esc(exTip) + '">' + exNote + '</div>'
      + '</div><div class="k-side">';
   if(ex.accLast){
     h += '<span>同比 <b class="'+dirCls(ex.rate)+'">'+fmtPctSign(ex.rate)+'</b></span>'

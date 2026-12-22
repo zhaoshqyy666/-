@@ -137,6 +137,29 @@ def section_source(ds: dict) -> None:
                 "全年窗口环比按同期日对齐（应等于同比）",
                 f"mom={_kf['momRate']:.4%} yoy={_kf['yoyRate']:.4%}")
 
+    # 2026 可比口径：只剔除 2025 年及以前停售的渠道；本年才停售的京东拼拼/知花知果保留在可比口径
+    if _YEAR == "2026" and latest_m:
+        _km = list(range(1, latest_m + 1))
+        _kex = B.compute_kpi(ds["_rows"], ds["targets"], _YEAR, _km, None, None,
+                             ly_rows=ds["_ly_rows"], cut=ds["_cut"],
+                             pm_rows=B.pm_rows_for(ds["_rows"], ds["_cut"], _km))
+        _ex = _kex.get("ex") or {}
+        chk(set(_ex.get("channels") or []) == {"美团优选", "淘宝买菜"},
+            "2026 可比口径只剔除 2025 年及以前停售渠道",
+            "剔除 " + "、".join(_ex.get("channels") or []))
+        chk({"京东拼拼", "知花知果"} <= set(_ex.get("kept") or []),
+            "本年才停售渠道保留在可比口径（计入同比）",
+            "保留 " + "、".join(_ex.get("kept") or []))
+        _ly_win = B.month_map(B.filter_rows(ds["_ly_rows"], str(int(_YEAR) - 1), None, None))
+        _all_last = sum(_ly_win.get(B.month_key(int(_YEAR) - 1, k), 0.0) for k in _km)
+        _closed_last = 0.0
+        for _c in (_ex.get("channels") or []):
+            _mc = B.month_map(B.filter_rows(ds["_ly_rows"], str(int(_YEAR) - 1), [_c], None))
+            _closed_last += sum(_mc.get(B.month_key(int(_YEAR) - 1, k), 0.0) for k in _km)
+        chk(near(_ex.get("accLast") or 0.0, _all_last - _closed_last),
+            "可比口径同期 = 全量同期 − 剔除渠道同期",
+            f"{wan(_ex.get('accLast'))} vs {wan(_all_last - _closed_last)}")
+
     # (渠道, 省份) → 责任人：多人共用时要靠占比拆分同期，这里列清楚
     scope_multi = 0
     for _k, slot in B._LY_SCOPE.items():
@@ -283,6 +306,10 @@ def section_logic(ds: dict, combos: list[dict]) -> None:
         chk(near(ex["accLast"] + ex["closedLast"], k["accLast"] or 0.0),
             "可比口径同期 + 停售渠道 = 全量同期",
             f"{wan(ex['accLast'])} + {wan(ex['closedLast'])}")
+        if _YEAR == "2026":
+            chk(not (set(ex.get("channels") or []) & {"京东拼拼", "知花知果"}),
+                "本年才停售渠道不剔除（京东拼拼/知花知果保留可比）",
+                "剔除 " + "、".join(ex.get("channels") or []))
 
 
 # ------------------------------------------------------------------ 3 页面层

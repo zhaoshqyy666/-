@@ -140,7 +140,11 @@ def dir_cls(v) -> str:
 
 
 # ---------------------------------------------------------------- 数据
-CLOSED_CH = ["美团优选", "淘宝买菜"]   # 已关闭渠道的初始清单；实际以「窗口末月无销售、去年同期有销售」自动补位
+# 已关闭渠道 → 停售年份（业务口径）：同期可比口径只剔除「今年以前就已停售」的渠道。
+# 今年才停售的渠道（2026 年的京东拼拼、知花知果）去年同期仍在正常经营，其减少是本年真实的
+# 经营下滑，不能从 2026 年可比口径里剔除（2026-12-22 业务确认）。
+CLOSED_CH_YEAR = {"美团优选": 2025, "淘宝买菜": 2025, "京东拼拼": 2026, "知花知果": 2026}
+CLOSED_CH = ["美团优选", "淘宝买菜"]   # 已关闭渠道初始清单；其余按「窗口末月无销售、去年同期有销售」自动补位
 
 
 # 品名归一：去掉规格（230g / 168g / 瓶 / 袋…）与「招牌」「原味」这类前缀，
@@ -563,14 +567,20 @@ def compute_kpi(rows, targets, year: str, months, chs, ows, ly_rows=None, provs=
     acc = sum(cur.get(month_key(y, k), 0.0) for k in range(1, max_m + 1))
     acc_last = sum(last.get(month_key(y - 1, k), 0.0) for k in range(1, max_m + 1))
 
-    # ---- 可比口径：剔除已关闭渠道后的累计同比（渠道清单见下方自动补位） ----
+    # ---- 可比口径：剔除已停售渠道后的累计同比 ----
+    # 只剔除「今年以前就已停售」的渠道（CLOSED_CH_YEAR 里停售年份 < 本年）；
+    # 今年才停售的渠道（2026 年的京东拼拼、知花知果）去年同期还在正常经营，
+    # 其减少是本年真实的经营下滑，保留在可比口径里，不剔除。
     cs = set(chs) if chs else None
-    closed = [c for c in (closed_ch or []) if not cs or c in cs]
-    # 自动补位：窗口最后一个月已无销售、去年同期仍有销售的渠道＝已停售。
-    # 写死列表会漏掉后来停掉的渠道（知花知果 2026-09 起、京东拼拼 2025-12 起），
-    # 那样「可比口径」里还留着已停售渠道的下滑，与 03 板块的「停售」标记自相矛盾。
+    closed = [c for c in (closed_ch or [])
+              if (not cs or c in cs)
+              and (CLOSED_CH_YEAR.get(c) is None or CLOSED_CH_YEAR[c] < y)]
+    # 自动补位：窗口最后一个月已无销售、去年同期仍有销售的渠道＝本期已停售。
+    # 以下情况不剔除、记入 kept（口径说明里注明仍计入可比）：
+    #   ① 登记为「本年才停售」（停售年份 ≥ 本年，如 2026 年的京东拼拼、知花知果）；
+    #   ② 今年仍有销售（年中才停售，今年销售额与去年同期都在可比口径内）。
     # 窗口最后一个月若尚未跑完（例：12-01 只有 1 天数据），不能拿「本月无销售」判停售——
-    # 那会把只是还没开卖的渠道（闪购特渠、淘宝农场…）误判成已关闭，可比口径虚高成 +43.9%。
+    # 那会把只是还没开卖的渠道（闪购特渠、淘宝农场…）误判成已关闭，可比口径虚高。
     # 此时回退到上一个完整月做参照；前端 computeKPI 的 refM 与此逐字一致。
     ref_m = max_m
     if (cut and str(cut.get("ym") or "").startswith(f"{y}-") and cut.get("day")
@@ -578,15 +588,23 @@ def compute_kpi(rows, targets, year: str, months, chs, ows, ly_rows=None, provs=
         ref_m = max_m - 1
     ref_ym = month_key(y, ref_m)
     ch_cur_last, ch_last_win = defaultdict(float), defaultdict(float)
+    cur_year_ch = set()
     for r in filter_rows(rows, year, None, ows, provs=provs):
+        cur_year_ch.add(r["ch"])
         if r["ym"] == ref_ym:
             ch_cur_last[r["ch"]] += r["s"]
     for r in filter_rows(ly_rows, str(y - 1), None, ows, provs=provs):
         if 1 <= int(r["ym"][5:7]) <= ref_m:
             ch_last_win[r["ch"]] += r["s"]
+    kept: list[str] = []
     for c, v in ch_last_win.items():
         if v > 0 and ch_cur_last.get(c, 0.0) <= 0 and c not in closed and (not cs or c in cs):
+            _cy = CLOSED_CH_YEAR.get(c)
+            if (_cy is not None and _cy >= y) or c in cur_year_ch:
+                kept.append(c)
+                continue
             closed.append(c)
+    kept.sort(key=lambda c: (-ch_last_win.get(c, 0.0), c))
 
     cmap = month_map(filter_rows(rows, year, chs, ows, provs=provs))
     lmap = month_map(filter_rows(ly_rows, str(y - 1), chs, ows, provs=provs))
@@ -603,7 +621,7 @@ def compute_kpi(rows, targets, year: str, months, chs, ows, ly_rows=None, provs=
         "diff": ex_acc - ex_acc_last,
         "rate": ((ex_acc - ex_acc_last) / ex_acc_last) if ex_acc_last > 0 else None,
         "closedCur": closed_cur_acc, "closedLast": closed_last_acc,
-        "channels": closed,
+        "channels": closed, "kept": kept,
     }
     # 月度（所选月份窗口）可比口径：首屏月度同比同样会被停售渠道拖住，
     # 只在年度给可比口径，读者会把「同比 +9.1%」当成存量增速，而存量其实 +20.2%
@@ -2653,11 +2671,19 @@ def render_p1(k: dict, year: str, months, cut: dict | None = None,
         h.append('<div class="k-value small">—</div>')
     else:
         h.append(f'<div class="k-value {dir_cls(ex["diff"])}">{fmt_wan_signed_f(ex["diff"])}</div>')
-    ch_list = ex.get("channels") or CLOSED_CH
+    ch_list = ex.get("channels") or []
+    _kept = ex.get("kept") or []
     # 只写数量＋首个渠道：卡片高度约 161px，把「本期仍含 5.9 万未计入」也塞进来会挤爆
     # （实测溢出到卡片外），差额去页脚口径说明里交代
-    _note = f'已剔除关闭渠道 {len(ch_list)} 个' + (f'（{esc(ch_list[0])}等）' if len(ch_list) > 1 else f'（{esc(ch_list[0])}）')
-    h.append(f'<div class="k-note" title="已剔除：{esc("、".join(ch_list))}">{_note}</div>'
+    if ch_list:
+        _note = f'已剔除关闭渠道 {len(ch_list)} 个' + (f'（{esc(ch_list[0])}等）' if len(ch_list) > 1 else f'（{esc(ch_list[0])}）')
+        _tip = '已剔除：' + '、'.join(ch_list)
+    else:
+        _note = '所选范围无已关闭渠道'
+        _tip = '所选渠道里没有已关闭渠道'
+    if _kept:
+        _tip += '；本年才停售仍计入可比：' + '、'.join(_kept)
+    h.append(f'<div class="k-note" title="{esc(_tip)}">{_note}</div>'
              '</div><div class="k-side">')
     if ex.get("accLast"):
         h.append(f'<span>同比 <b class="{dir_cls(ex["rate"])}">{fmt_pct_sign(ex["rate"])}</b></span>'
@@ -3816,7 +3842,10 @@ def main() -> int:
     # 可比口径的「本期」比 KPI 本期少一截（停售渠道本期仍有零星销售），
     # 数字放在页脚交代，卡片里只写剔除了几个渠道
     _exk = (k_nat or k).get("ex") or {}
-    _ex_join = '、'.join(_exk.get("channels") or CLOSED_CH)
+    _exk_ch = _exk.get("channels") or CLOSED_CH
+    _ex_join = '、'.join(_exk_ch)
+    _ex_kept = _exk.get("kept") or []
+    _ex_kept_txt = ('；本年才停售的' + '、'.join(_ex_kept) + '仍计入可比') if _ex_kept else ''
     _ex_num = ""
     if _exk.get("acc") is not None and _exk.get("accLast") is not None:
         _ex_num = (f"，剔除后本期 {fmt_wan(_exk['acc'])}、"
@@ -3844,10 +3873,11 @@ def main() -> int:
         + '；去年该月缺日级明细时按天数等比折算）；环比＝对比上一期（所选区间整体前移等长月份，'
         + (f'最新月只到 {cut.get("day")} 日，上月同样只取 1–{cut.get("prevDay", cut.get("day"))} 日' if cut else '按自然月')
         + '），渠道 / 品类 / 省份 / 品项各表的同比环比同一口径；'
-        # 停售渠道是按数据自动识别的（含后来停掉的知花知果、京东拼拼），
-        # 这里必须用实算结果，写死 CLOSED_CH 会和 03 板块的「停售」标记对不上
-        '达成率＝实际 ÷ 目标；可比口径＝剔除已关闭渠道（'
-        + _ex_join + '）' + _ex_num + '。'
+        # 2026-12-22：可比口径只剔除「今年以前就已停售」的渠道；本年才停售的（京东拼拼、知花知果）
+        # 去年同期仍在正常经营，保留在可比口径里，下滑照实体现。名单用实算结果。
+        # 停售渠道是按数据自动识别的（含年中停掉的），这里必须用实算结果。
+        '达成率＝实际 ÷ 目标；可比口径＝剔除今年以前已停售渠道（'
+        + _ex_join + _ex_kept_txt + '）' + _ex_num + '。'
         '增长归因（05 板块）沿用同一同比/环比口径，把省份与品项的增减额双向拆解，'
         '同一行内的增减项相加即等于该行合计增减。<br>'
         '<b>文字总结</b>　各板块顶部的「本期摘要 / 解读」由脚本按当前数据与筛选条件实时生成，'
@@ -3886,7 +3916,7 @@ def main() -> int:
     }
 
     data_payload = {"dims": dims, "rows": ds["rows"], "targets": targets, "meta": meta,
-                    "cut": cut_json, "closed": CLOSED_CH, "ui": ui_json,
+                    "cut": cut_json, "closed": CLOSED_CH, "closedYear": CLOSED_CH_YEAR, "ui": ui_json,
                     "daily": _daily}
 
     html = TPL_FILE.read_text(encoding="utf-8")
