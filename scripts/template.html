@@ -14,6 +14,8 @@
     --up:#E23D3D; --down:#12A150;
     /* 顶栏总高度（含底部 1px 边框）：filters 的 sticky 偏移与 toast 定位共用，避免滚动时筛选栏被顶栏遮住 */
     --topbar-h:69px;
+    /* 桌面端粘性筛选栏高度（JS syncFilterH 按实测高度回写）：锚点跳转要让出「顶栏 + 筛选栏」 */
+    --filterbar-h:56px;
     --radius:12px; --shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);
     /* 字阶体系：字号与行高成对定义，避免各处零散硬编码 */
     --fs-3xl:30px; --fs-2xl:26px; --fs-xl:18px; --fs-lg:15px; --fs-md:13px; --fs-sm:12px; --fs-xs:11.5px;
@@ -24,9 +26,12 @@
   *{box-sizing:border-box}
   /* 2026-12-14：整页禁止横滑。页面有 4 处「卡片内横滑」（渠道图例 / 走势图 / 两张热力表），
      iOS 滑到尽头后会把横向手势链给文档，露出一列背景色，看着就是「左滑有空白」。
-     文档层直接裁掉横轴，滑到头也推不走页面；overscroll-behavior-x 再把链式滚动掐断。 */
-  html{overflow-x:hidden}
-  body{margin:0;background:var(--bg);color:var(--text);overflow-x:hidden;overscroll-behavior-x:none;
+     文档层直接裁掉横轴，滑到头也推不走页面；overscroll-behavior-x 再把链式滚动掐断。
+     2026-12-22：必须用 overflow-x:clip 而不是 hidden——hidden 会把另一轴算成 auto，
+     html/body 变成滚动容器，桌面端 .topbar / .filters 的 position:sticky 就粘不住（整条随页面滚走）。
+     clip 只裁切、不生成滚动容器；旧浏览器不认 clip 时保留 hidden 兜底。 */
+  html{overflow-x:hidden;overflow-x:clip}
+  body{margin:0;background:var(--bg);color:var(--text);overflow-x:hidden;overflow-x:clip;overscroll-behavior-x:none;
        font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
        font-size:14px;-webkit-font-smoothing:antialiased}
   .wrap{padding:0 24px 48px;max-width:1560px;margin:0 auto}
@@ -56,7 +61,7 @@
   .sj-panel a:hover{background:#F4F7FC;color:var(--brand)}
   .sj-panel a.cur{background:#EEF4FF;color:var(--brand);font-weight:600}
   .sj-panel a.cur b{color:var(--brand)}
-  section{scroll-margin-top:calc(var(--topbar-h) + 14px)}
+  section{scroll-margin-top:calc(var(--topbar-h) + var(--filterbar-h) + 10px)}
   html{scroll-behavior:smooth}
   .to-top{position:fixed;right:22px;bottom:26px;z-index:28;width:38px;height:38px;border-radius:50%;
     border:1px solid var(--line);background:rgba(255,255,255,.94);color:var(--sub);cursor:pointer;
@@ -4804,6 +4809,17 @@ function syncTopbarH(){
   if(h > 0){ document.documentElement.style.setProperty('--topbar-h', h + 'px'); }
 }
 
+/* 桌面端筛选栏吸顶后，锚点/板块跳转要让出「顶栏 + 筛选栏」两段高度。
+   实测高度回写 --filterbar-h（换行变高时也能对上）；手机端固定 45px 由 CSS 管，不覆盖。 */
+function syncFilterH(){
+  var fl = document.getElementById('filters');
+  if(!fl) return;
+  var isMobile = window.matchMedia && window.matchMedia('(max-width:720px)').matches;
+  if(isMobile){ document.documentElement.style.removeProperty('--filterbar-h'); return; }
+  var h = Math.round(fl.getBoundingClientRect().height);
+  if(h > 0){ document.documentElement.style.setProperty('--filterbar-h', h + 'px'); }
+}
+
 /* 批次2：把 05 板块的两张明细表导出为 CSV。从已渲染 DOM 取数（不重算），避免与服务端镜像逻辑漂移；
    加 UTF-8 BOM，Excel 打开中文不乱码。热力矩阵是稀疏宽表，不导出。 */
 function exportCSV(){
@@ -4995,6 +5011,9 @@ onDomReady(function(){
   syncTopbarH();
   try { new ResizeObserver(syncTopbarH).observe(document.querySelector('.topbar')); } catch(e){}
   window.addEventListener('resize', syncTopbarH);
+  syncFilterH();
+  try { new ResizeObserver(function(){ syncFilterH(); syncTopbarH(); }).observe(document.getElementById('filters')); } catch(e){}
+  window.addEventListener('resize', syncFilterH);
   window.addEventListener('resize', syncHeatFades);
   /* scroll 不冒泡，用捕获阶段接住宽表内部的横向滚动 */
   document.addEventListener('scroll', function(e){
