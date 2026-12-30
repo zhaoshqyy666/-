@@ -5080,7 +5080,7 @@ function exportCSV(){
 /* =====================================================================
    产品搜索 + 单品分析弹窗（2026-12-30）
    - 顶栏搜索框：输入品名/品类关键词 → 下拉候选 → 选中打开弹窗
-   - 弹窗：月度销售、区域/渠道分布、同比环比对比、增长归因
+   - 弹窗：月度销售、区域/渠道/人员分布、同比环比对比、增长归因
    - 口径：最新数据年份 1 月至最新月份（当月为截至截止日的实际值），
      全渠道 · 全国 · 全部责任人，独立于页面筛选（否则页面筛了省份/渠道，
      区域与渠道分布就没得看）。
@@ -5266,6 +5266,41 @@ function pmDimData(item, key){
   return pmMerge(cur, last);
 }
 
+/* 责任人（人员）维度：与主看板同口径——ROWS_LY 已由 scopeLyOwner 按
+   「今年该渠道×省份的归属人」重算去年、多人共管按今年销售额占比拆分，
+   所以分人同比相加仍等于单品总额同比。仅保留本期或去年同期有销售的人。 */
+function pmOwnerData(item){
+  var rows = pmDimData(item, 'ow');
+  return rows.filter(function(r){ return r.s > 0 || r.last > 0; });
+}
+
+function pmSummaryOwner(rows, total){
+  var pos = rows.filter(function(r){ return r.s > 0; });
+  var zero = rows.filter(function(r){ return !(r.s > 0); });
+  if(!pos.length) return '';
+  var top = pos[0];
+  if(pos.length === 1){
+    var h1 = '共 <b>1</b> 位责任人有销售，由<b>' + esc(top.name) + '</b>负责（<b>'
+      + fmtWanF(top.s) + '</b>，占 <b>100.0%</b>';
+    h1 += top.last > 0 ? '，同比 <b class="' + dirCls(top.yoy) + '">' + fmtPctSign(top.yoy) + '</b>' : '，去年同期无销售';
+    return h1 + '）。';
+  }
+  var h = '共 <b>' + pos.length + '</b> 位责任人有销售，<b>' + esc(top.name) + '</b> 贡献最大（<b>'
+    + fmtWanF(top.s) + '</b>，占 <b>' + (top.s / total * 100).toFixed(1) + '%</b>';
+  if(top.last > 0) h += '，同比 <b class="' + dirCls(top.yoy) + '">' + fmtPctSign(top.yoy) + '</b>';
+  else h += '，去年同期无销售';
+  h += '）';
+  var bp = pmTopName(pos, 1), bn = pmTopName(pos, -1);
+  if(bp && bp !== top && Math.abs(bp.diff) >= 500)
+    h += '；<b>' + esc(bp.name) + '</b>同比增量最大（<b class="up">' + fmtWanSignedF(bp.diff) + '</b>）';
+  if(bn && bn !== top && Math.abs(bn.diff) >= 500)
+    h += '，<b>' + esc(bn.name) + '</b>降幅最大（<b class="down">' + fmtWanSignedF(bn.diff) + '</b>）';
+  if(zero.length)
+    h += '；' + zero.map(function(r){ return '<b>' + esc(r.name) + '</b>'; }).join('、')
+      + '去年同期有销售、本期为 0';
+  return h + '。';
+}
+
 function pmContribRows(rows, maxN){
   var pos = [], neg = [], zero = [], i;
   for(i=0;i<rows.length;i++){
@@ -5398,7 +5433,7 @@ function pmBarsHtml(rows, total, opt){
   var maxS = shown[0].s || 1;
   var h = '';
   function rowHtml(r, isOther){
-    var w = Math.max(2, r.s / maxS * 100);
+    var w = r.s > 0 ? Math.max(2, r.s / maxS * 100) : 0;
     return '<div class="pm-bar' + (isOther ? ' oth' : '') + '"><span class="nm">' + esc(r.name) + '</span>'
       + '<span class="tr"><i style="width:' + w.toFixed(1) + '%"></i></span>'
       + '<b>' + fmtWanF(r.s) + '</b><em>' + (r.s/total*100).toFixed(1) + '%</em>'
@@ -5533,6 +5568,8 @@ function pmBuild(item){
   provRows.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
   var chRows = pmDimData(item, 'ch');
   chRows.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
+  var ownRows = pmOwnerData(item);
+  ownRows.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
   var rgRows = pmDimData(item, 'rg');
   var vp = null;
   if(st.curV > 0 && st.lastV > 0 && st.curTot > 0 && st.lastTot > 0){
@@ -5617,6 +5654,14 @@ function pmBuild(item){
     + '<div class="pm-note" style="margin-top:6px">渠道名与看板一致（如多多买菜、兴盛优选、小象超市等）</div>'
     + '</div>';
 
+  /* 人员（责任人）销售情况：与区域/渠道同一套条形口径，全年累计 */
+  var secOwn = '<div class="pm-sec">'
+    + '<div class="pm-sec-hd"><h3>人员销售情况</h3><span class="pm-note">按责任人 · 全年累计</span></div>'
+    + (ownRows.length ? '<div class="pm-sum">' + pmSummaryOwner(ownRows, st.curTot) + '</div>' : '')
+    + '<div class="pm-bars">' + pmBarsHtml(ownRows, st.curTot, {maxN: 12}) + '</div>'
+    + '<div class="pm-note" style="margin-top:6px">责任人按当期归属：去年同月已按今年该渠道×省份的归属人重算，同仓多人共管时按今年销售额占比拆分；占比＝该责任人销售额 / 本品全国销售额</div>'
+    + '</div>';
+
   /* 增长归因 */
   var atkHtml = '';
   if(vp){
@@ -5641,7 +5686,7 @@ function pmBuild(item){
     + (chC.shown.length || chC.restN ? pmAtHead() + '<div class="pm-atlist">' + pmAtRowsHtml(chC) + '</div>' : '<div class="pm-empty">无同比增减</div>')
     + '</div>';
 
-  return {head: head, body: kpis + secMonth + cmp + '<div class="pm-two">' + secProv + secCh + '</div>' + secAttr};
+  return {head: head, body: kpis + secMonth + cmp + '<div class="pm-two">' + secProv + secCh + '</div>' + secOwn + secAttr};
 }
 
 /* ---------- 弹窗 ---------- */
