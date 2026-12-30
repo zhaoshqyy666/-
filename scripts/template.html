@@ -1088,6 +1088,51 @@
   .pm-atrow.pm-at-hd .nm,.pm-atrow.pm-at-hd b,.pm-atrow.pm-at-hd em{font-size:11px;font-weight:500;color:var(--muted)}
   .pm-at-h{font-size:12px;font-weight:600;color:var(--sub);margin:10px 0 3px}
   .pm-empty{padding:26px 10px;text-align:center;color:var(--muted);font-size:13px}
+  /* 单品弹窗下钻：筛选条、可点击行、命中态、月份选中 */
+  .pm-fbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-height:24px;margin:-2px 0 -2px;font-size:11.5px;color:var(--muted);line-height:1.5}
+  .pm-fbar-lbl{min-width:0}
+  .pm-fbar-lbl b{color:var(--sub);font-weight:600}
+  .pm-fchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+  .pm-fchip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:999px;
+    border:1px solid #BFD3FB;background:#EAF2FF;color:#1D4ED8;font-size:11.5px;font-weight:600;font-family:inherit;
+    cursor:pointer;transition:.12s;white-space:nowrap}
+  .pm-fchip i{font-style:normal;font-weight:500;opacity:.7;margin-left:1px;font-size:12px;line-height:1}
+  .pm-fchip:hover{background:#DCEAFF;border-color:#93B8F8}
+  .pm-fchip:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+  .pm-fclear{border:0;background:none;color:var(--muted);font-size:11.5px;font-family:inherit;cursor:pointer;
+    text-decoration:underline;text-underline-offset:2px;padding:2px 4px;border-radius:5px}
+  .pm-fclear:hover{color:#B42318}
+  .pm-fclear:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+  .pm-bar.clk{cursor:pointer;padding:4px 6px;border-radius:8px;transition:background .12s}
+  .pm-bar.clk:hover{background:#F5F8FF}
+  .pm-bar.on{background:#EAF3FF;box-shadow:inset 0 0 0 1px #BFD3FB}
+  .pm-bar.on .nm{color:#1D4ED8;font-weight:600}
+  .pm-bar.clk:focus-visible,.pm-atrow.clk:focus-visible{outline:2px solid var(--brand);outline-offset:-1px}
+  .pm-bar.on{scroll-margin-top:120px}
+  .pm-atrow.clk{cursor:pointer;padding:4px 6px;border-radius:8px;transition:background .12s}
+  .pm-atrow.clk:hover{background:#F5F8FF}
+  .pm-atrow.on{background:#EAF3FF;box-shadow:inset 0 0 0 1px #BFD3FB}
+  .pm-atrow.on .nm{color:#1D4ED8;font-weight:600}
+  .pm-atrow.clk .nm,.pm-bar.clk .nm{min-width:0}
+  table.pm-tbl tbody tr.pm-mrow{cursor:pointer}
+  table.pm-tbl tbody tr.pm-mrow:hover td{background:#F3F8FF}
+  table.pm-tbl tbody tr.pm-sel td{background:#EAF3FF;color:#1D4ED8;font-weight:650}
+  table.pm-tbl tbody tr.pm-mrow:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+  .pm-on-dot{display:inline-block;font-size:10px;font-weight:600;background:#DBEAFE;color:#1D4ED8;border-radius:4px;
+    padding:0 4px;margin-left:4px;line-height:1.5;vertical-align:1px}
+  .pm-chartbox svg .m-col{cursor:pointer;outline:none}
+  .pm-chartbox svg .m-col .m-hit{transition:fill .12s}
+  .pm-chartbox svg .m-col:hover .m-hit{fill:rgba(37,99,235,.07)}
+  .pm-chartbox svg .m-col:focus-visible .m-hit{stroke:var(--brand);stroke-width:1.5}
+  .pm-k-num.up{color:var(--up)} .pm-k-num.down{color:var(--down)}
+  .pm-kpi[data-tip],.pm-cmp-card[data-tip],.pm-atk>div[data-tip],.pm-rgchip[data-tip]{cursor:default}
+  .pm-rgchip[data-tip]{cursor:help}
+  @media (max-width:720px){
+    .pm-fbar{font-size:11px}
+    .pm-fchip{height:22px;padding:0 7px;font-size:11px}
+    .pm-bar.clk{padding:4px 4px}
+    .pm-atrow.clk{padding:4px 4px}
+  }
   /* 顶栏加入搜索框后，721–1180 宽度下要保护品牌标题不被压扁换行（否则顶栏被撑高、遮住筛选栏） */
   @media (max-width:1180px){
     .topbar-in{gap:10px}
@@ -5175,7 +5220,34 @@ function pmPillR(rate, cur, base){
 }
 
 /* ---------- 单品数据 ---------- */
-function pmMonthly(item){
+/* 弹窗内下钻筛选（独立于页面筛选，关闭重开即重置）：点击月份 / 省份 / 渠道 / 责任人切换，
+   再次点击同一项取消。区域 / 渠道 / 人员三个板块保留同维度的其它项，方便直接换选；
+   KPI、摘要、增长归因按「全部已选条件」重算。 */
+var PM_ITEM = '';
+var PM_FLT = {m:0, pv:'', ow:'', ch:''};
+function pmFltReset(){ PM_FLT = {m:0, pv:'', ow:'', ch:''}; }
+function pmHasFlt(){ return !!(PM_FLT.m || PM_FLT.pv || PM_FLT.ow || PM_FLT.ch); }
+function pmFltCopy(f, skip){
+  var o = {m: f.m, pv: f.pv, ow: f.ow, ch: f.ch};
+  if(skip) o[skip] = '';
+  return o;
+}
+function pmFltAll(skip){ return pmFltCopy(PM_FLT, skip); }
+function pmKeep(r, f, skip){
+  skip = skip || '';
+  if(f.m && skip !== 'm' && (+r.ym.slice(5,7) !== f.m)) return false;
+  if(f.pv && skip !== 'pv' && r.pv !== f.pv) return false;
+  if(f.ow && skip !== 'ow' && r.ow !== f.ow) return false;
+  if(f.ch && skip !== 'ch' && r.ch !== f.ch) return false;
+  return true;
+}
+function pmYoyTxt(rate, cur, last){
+  if(rate !== null && rate !== undefined) return fmtPctSign(rate);
+  return (cur > 0 && !(last > 0)) ? '新增' : '—';
+}
+
+function pmMonthly(item, f){
+  f = f || {};
   var pre = PM_Y + '-', lyPre = String(+PM_Y - 1) + '-';
   var cur = {}, last = {}, i, r, m, o;
   for(i=0;i<ROWS.length;i++){
@@ -5183,6 +5255,7 @@ function pmMonthly(item){
     if(r.it !== item || r.ym.slice(0,5) !== pre) continue;
     m = +r.ym.slice(5,7);
     if(m < 1 || m > PM_M) continue;
+    if(!pmKeep(r, f)) continue;
     o = cur[m] || (cur[m] = {s:0, v:0});
     o.s += r.s; o.v += r.v;
   }
@@ -5191,13 +5264,15 @@ function pmMonthly(item){
     if(r.it !== item || r.ym.slice(0,5) !== lyPre) continue;
     m = +r.ym.slice(5,7);
     if(m < 1 || m > PM_M) continue;
+    if(!pmKeep(r, f)) continue;
     o = last[m] || (last[m] = {s:0, v:0});
     o.s += r.s; o.v += r.v;
   }
   return {cur: cur, last: last};
 }
 
-function pmPrevVal(item, m){
+function pmPrevVal(item, m, f){
+  f = f || {};
   var ym = (m === 1) ? (String(+PM_Y - 1) + '-12') : (PM_Y + '-' + pad2(m - 1));
   var src = ROWS;
   if(m === PM_M && PM_PARTIAL){
@@ -5206,17 +5281,20 @@ function pmPrevVal(item, m){
   var s = 0, v = 0, hit = false;
   for(var i=0;i<src.length;i++){
     var r = src[i];
-    if(r.ym === ym && r.it === item){ s += r.s; v += r.v; hit = true; }
+    if(r.ym !== ym || r.it !== item) continue;
+    if(!pmKeep(r, f, 'm')) continue;
+    s += r.s; v += r.v; hit = true;
   }
   return hit ? {s:s, v:v} : null;
 }
 
-function pmStats(item){
-  var mm = pmMonthly(item), cur = mm.cur, last = mm.last;
+function pmStats(item, f){
+  f = f || {};
+  var mm = pmMonthly(item, f), cur = mm.cur, last = mm.last;
   var months = [], m, curTot = 0, lastTot = 0, curV = 0, lastV = 0;
   for(m=1; m<=PM_M; m++){
     var c = cur[m] || {s:0, v:0}, l = last[m] || {s:0, v:0};
-    var pv = pmPrevVal(item, m);
+    var pv = pmPrevVal(item, m, f);
     months.push({ m:m, s:c.s, v:c.v, last:l.s, lastV:l.v,
       prev: pv ? pv.s : 0, prevV: pv ? pv.v : 0,
       yoy: l.s > 0 ? (c.s - l.s)/l.s : null,
@@ -5224,23 +5302,34 @@ function pmStats(item){
       yoyDiff: c.s - l.s, momDiff: pv ? c.s - pv.s : null });
     curTot += c.s; lastTot += l.s; curV += c.v; lastV += l.v;
   }
+  var full = {curTot: curTot, lastTot: lastTot, curV: curV, lastV: lastV,
+              yoyTot: lastTot > 0 ? (curTot - lastTot)/lastTot : null,
+              price: curV > 0 ? curTot/curV : null,
+              priceLast: lastV > 0 ? lastTot/lastV : null};
+  var active = f.m ? months[f.m - 1] : months[PM_M - 1];
+  if(f.m){
+    curTot = active.s; lastTot = active.last; curV = active.v; lastV = active.lastV;
+  }
   return {
-    months: months, curTot: curTot, lastTot: lastTot, curV: curV, lastV: lastV,
+    months: months, full: full,
+    curTot: curTot, lastTot: lastTot, curV: curV, lastV: lastV,
     hasBase: lastTot > 0,
     yoyTot: lastTot > 0 ? (curTot - lastTot)/lastTot : null,
-    latest: months[PM_M - 1],
+    latest: active,
     price: curV > 0 ? curTot/curV : null,
     priceLast: lastV > 0 ? lastTot/lastV : null
   };
 }
 
-function pmGroup(item, key, src, pre){
+function pmGroup(item, key, src, pre, f, skip){
+  f = f || {};
   var out = {}, i, r, m, k, o;
   for(i=0;i<src.length;i++){
     r = src[i];
     if(r.it !== item || r.ym.slice(0,5) !== pre) continue;
     m = +r.ym.slice(5,7);
     if(m < 1 || m > PM_M) continue;
+    if(!pmKeep(r, f, skip)) continue;
     k = key === 'rg' ? (PROV_RG[r.pv] || r.rg || '其他') : (r[key] || '未标注');
     o = out[k] || (out[k] = {s:0, v:0});
     o.s += r.s; o.v += r.v;
@@ -5260,45 +5349,25 @@ function pmMerge(curM, lastM){
   return out;
 }
 
-function pmDimData(item, key){
-  var cur = pmGroup(item, key, ROWS, PM_Y + '-');
-  var last = pmGroup(item, key, ROWS_LY, String(+PM_Y - 1) + '-');
+function pmDimData(item, key, f, skip){
+  f = f || {};
+  var cur = pmGroup(item, key, ROWS, PM_Y + '-', f, skip);
+  var last = pmGroup(item, key, ROWS_LY, String(+PM_Y - 1) + '-', f, skip);
   return pmMerge(cur, last);
 }
 
 /* 责任人（人员）维度：与主看板同口径——ROWS_LY 已由 scopeLyOwner 按
    「今年该渠道×省份的归属人」重算去年、多人共管按今年销售额占比拆分，
    所以分人同比相加仍等于单品总额同比。仅保留本期或去年同期有销售的人。 */
-function pmOwnerData(item){
-  var rows = pmDimData(item, 'ow');
+function pmOwnerData(item, f, skip){
+  var rows = pmDimData(item, 'ow', f, skip);
   return rows.filter(function(r){ return r.s > 0 || r.last > 0; });
 }
 
-function pmSummaryOwner(rows, total){
-  var pos = rows.filter(function(r){ return r.s > 0; });
-  var zero = rows.filter(function(r){ return !(r.s > 0); });
-  if(!pos.length) return '';
-  var top = pos[0];
-  if(pos.length === 1){
-    var h1 = '共 <b>1</b> 位责任人有销售，由<b>' + esc(top.name) + '</b>负责（<b>'
-      + fmtWanF(top.s) + '</b>，占 <b>100.0%</b>';
-    h1 += top.last > 0 ? '，同比 <b class="' + dirCls(top.yoy) + '">' + fmtPctSign(top.yoy) + '</b>' : '，去年同期无销售';
-    return h1 + '）。';
-  }
-  var h = '共 <b>' + pos.length + '</b> 位责任人有销售，<b>' + esc(top.name) + '</b> 贡献最大（<b>'
-    + fmtWanF(top.s) + '</b>，占 <b>' + (top.s / total * 100).toFixed(1) + '%</b>';
-  if(top.last > 0) h += '，同比 <b class="' + dirCls(top.yoy) + '">' + fmtPctSign(top.yoy) + '</b>';
-  else h += '，去年同期无销售';
-  h += '）';
-  var bp = pmTopName(pos, 1), bn = pmTopName(pos, -1);
-  if(bp && bp !== top && Math.abs(bp.diff) >= 500)
-    h += '；<b>' + esc(bp.name) + '</b>同比增量最大（<b class="up">' + fmtWanSignedF(bp.diff) + '</b>）';
-  if(bn && bn !== top && Math.abs(bn.diff) >= 500)
-    h += '，<b>' + esc(bn.name) + '</b>降幅最大（<b class="down">' + fmtWanSignedF(bn.diff) + '</b>）';
-  if(zero.length)
-    h += '；' + zero.map(function(r){ return '<b>' + esc(r.name) + '</b>'; }).join('、')
-      + '去年同期有销售、本期为 0';
-  return h + '。';
+function pmSumRows(rows){
+  var s = 0, last = 0;
+  for(var i=0;i<rows.length;i++){ s += rows[i].s; last += rows[i].last; }
+  return {s: s, last: last};
 }
 
 function pmContribRows(rows, maxN){
@@ -5320,30 +5389,55 @@ function pmContribRows(rows, maxN){
           pos: pos, neg: neg};
 }
 
+function pmContribTip(r, dim){
+  var kind = dim === 'pv' ? '该省' : (dim === 'ch' ? '该渠道' : (dim === 'ow' ? '该责任人' : ''));
+  var t = r.name + '：同比增减 ' + fmtWanSignedF(r.diff)
+    + '（本期 ' + fmtWanF(r.s) + '，去年同期 ' + fmtWanF(r.last) + '，同比 '
+    + pmYoyTxt(r.yoy, r.s, r.last) + '）';
+  if(kind) t += '；点击只看' + kind;
+  return t;
+}
+
 function pmAtHead(){
   return '<div class="pm-atrow pm-at-hd"><span class="nm">名称</span><span></span><b>增减额</b><em>同比</em></div>';
 }
-function pmAtRow(name, diff, yoy, maxAbs, more){
+function pmAtRow(name, diff, yoy, maxAbs, more, attr, cls){
   var w = Math.min(50, Math.abs(diff) / maxAbs * 50);
   var pos = diff >= 0;
-  return '<div class="pm-atrow' + (more ? ' more' : '') + '"><span class="nm">' + esc(name) + '</span>'
+  return '<div class="pm-atrow' + (more ? ' more' : '') + (cls ? ' ' + cls : '') + '"' + (attr || '') + '>'
+    + '<span class="nm">' + esc(name) + '</span>'
     + '<span class="bar"><i class="' + (pos ? 'pos' : 'neg') + '" style="width:' + w.toFixed(1) + '%"></i></span>'
     + '<b class="' + (pos ? 'up' : 'down') + '">' + fmtWanSignedF(diff) + '</b>'
     + '<em>' + (yoy === null || yoy === undefined ? '—' : fmtPctSign(yoy)) + '</em></div>';
 }
-function pmAtRowsHtml(c){
+function pmAtRowsHtml(c, dim){
   var maxAbs = 0, i;
   for(i=0;i<c.shown.length;i++) maxAbs = Math.max(maxAbs, Math.abs(c.shown[i].diff));
   if(c.restN) maxAbs = Math.max(maxAbs, Math.abs(c.restDiff));
   if(!(maxAbs > 0)) maxAbs = 1;
   var h = '';
-  for(i=0;i<c.shown.length;i++) h += pmAtRow(c.shown[i].name, c.shown[i].diff, c.shown[i].yoy, maxAbs, false);
-  if(c.restN) h += pmAtRow('其余 ' + c.restN + ' 个', c.restDiff,
-    c.restLast > 0 ? (c.restS - c.restLast)/c.restLast : null, maxAbs, true);
+  for(i=0;i<c.shown.length;i++){
+    var r = c.shown[i];
+    var on = dim && PM_FLT[dim] === r.name;
+    var attr = '';
+    if(dim){
+      attr = (on ? ' data-pmf="' + dim + '" data-pmv="' + esc(r.name) + '"' : ' data-pmf="' + dim + '" data-pmv="' + esc(r.name) + '"')
+        + ' tabindex="0" role="button" data-tip="' + esc(pmContribTip(r, dim)) + '"';
+    }
+    h += pmAtRow(r.name, r.diff, r.yoy, maxAbs, false, attr, dim ? ('clk' + (on ? ' on' : '')) : '');
+  }
+  if(c.restN){
+    var restYoy = c.restLast > 0 ? (c.restS - c.restLast)/c.restLast : null;
+    var restTip = '其余 ' + c.restN + ' 项合计：同比增减 ' + fmtWanSignedF(c.restDiff)
+      + '（本期 ' + fmtWanF(c.restS) + '，去年同期 ' + fmtWanF(c.restLast) + '，同比 '
+      + pmYoyTxt(restYoy, c.restS, c.restLast) + '）';
+    h += pmAtRow('其余 ' + c.restN + ' 个', c.restDiff, restYoy, maxAbs, true,
+      ' data-tip="' + esc(restTip) + '"', '');
+  }
   return h;
 }
 
-/* ---------- 图表 ---------- */
+/* ---------- 图表（月份可点击 / 悬停显示明细） ---------- */
 function pmAxis(v, top){
   v = v || 0;
   if(v === 0) return '0';
@@ -5358,7 +5452,15 @@ function pmAxisShort(v){
   if(v >= 1e4) return (v/1e4).toFixed(1) + '万';
   return Math.round(v).toString();
 }
-function pmChart(st){
+function pmMonthTip(m){
+  var t = m.m + ' 月：销售额 ' + fmtWanF(m.s) + '，同比 ' + pmYoyTxt(m.yoy, m.s, m.last)
+    + '，销量 ' + pmVol(m.v) + '，均价 ' + (m.v > 0 ? (m.s/m.v).toFixed(2) + ' 元/件' : '—');
+  t += '；去年同月 ' + fmtWanF(m.last);
+  if(m.prev > 0) t += '；上月同期 ' + fmtWanF(m.prev) + '（环比 ' + (m.mom === null ? '—' : fmtPctSign(m.mom)) + '）';
+  t += '；点击只看 ' + m.m + ' 月';
+  return t;
+}
+function pmChart(st, selM){
   var ms = st.months, n = ms.length, i;
   if(!n) return '';
   var mx = 0;
@@ -5384,27 +5486,37 @@ function pmChart(st){
   for(i=0;i<n;i++){
     var m = ms[i];
     var cx = L + step * i + step / 2;
+    var on = selM === m.m;
+    var dim = selM && !on;
     var hC = m.s > 0 ? Math.max(1.5, m.s / top * ih) : 0;
     var hL = m.last > 0 ? Math.max(1.5, m.last / top * ih) : 0;
-    var tip = m.m + ' 月 · ' + PM_Y + ' 年 ' + fmtWanF(m.s) + ' / ' + (+PM_Y - 1) + ' 年 ' + fmtWanF(m.last)
-      + (m.yoy !== null ? ' / 同比 ' + fmtPctSign(m.yoy) : '');
-    o += '<g><title>' + esc(tip) + '</title>';
+    o += '<g class="m-col' + (on ? ' on' : '') + '" data-pmf="m" data-pmv="' + m.m + '" tabindex="0" role="button" aria-label="' + esc(pmMonthTip(m)) + '">';
+    if(on){
+      o += '<rect x="' + (L + step * i + 2).toFixed(1) + '" y="' + T + '" width="' + (step - 4).toFixed(1)
+        + '" height="' + ih + '" rx="6" fill="#EFF6FF"/>';
+    }
+    var op = dim ? ' opacity="0.38"' : '';
     if(hL > 0) o += '<rect x="' + (cx - bw - gap/2).toFixed(1) + '" y="' + (T + ih - hL).toFixed(1)
-      + '" width="' + bw.toFixed(1) + '" height="' + hL.toFixed(1) + '" rx="2.5" fill="#CBD5E1"/>';
+      + '" width="' + bw.toFixed(1) + '" height="' + hL.toFixed(1) + '" rx="2.5" fill="#CBD5E1"' + op + '/>';
     if(hC > 0) o += '<rect x="' + (cx + gap/2).toFixed(1) + '" y="' + (T + ih - hC).toFixed(1)
       + '" width="' + bw.toFixed(1) + '" height="' + hC.toFixed(1) + '" rx="2.5" fill="'
-      + (i === n - 1 ? '#1D4ED8' : '#2563EB') + '"/>';
-    o += '</g>';
+      + (on ? '#1D4ED8' : '#2563EB') + '"' + op + '/>';
     if(m.s > 0){
       o += '<text x="' + (cx + gap/2 + bw/2).toFixed(1) + '" y="' + (T + ih - hC - 4).toFixed(1)
-        + '" text-anchor="middle" font-size="9.5" fill="#2563EB">' + pmAxisShort(m.s) + '</text>';
+        + '" text-anchor="middle" font-size="9.5" fill="#2563EB"' + op + '>' + pmAxisShort(m.s) + '</text>';
     }
-    o += '<text x="' + cx.toFixed(1) + '" y="' + (T + ih + 14) + '" text-anchor="middle" font-size="10.5" fill="#5B6675">' + m.m + '月</text>';
+    o += '<text x="' + cx.toFixed(1) + '" y="' + (T + ih + 14) + '" text-anchor="middle" font-size="10.5" fill="'
+      + (on ? '#1D4ED8' : '#5B6675') + '"' + (on ? ' font-weight="700"' : '') + '>' + m.m + '月</text>';
     if(m.yoy !== null){
       var cl = m.yoy > 0 ? '#E23D3D' : (m.yoy < 0 ? '#12A150' : '#94A3B8');
-      o += '<text x="' + cx.toFixed(1) + '" y="' + (T + ih + 28) + '" text-anchor="middle" font-size="9.5" fill="' + cl + '">'
+      o += '<text x="' + cx.toFixed(1) + '" y="' + (T + ih + 28) + '" text-anchor="middle" font-size="9.5" fill="' + cl + '"'
+        + (dim ? ' opacity="0.5"' : '') + '>'
         + (m.yoy > 0 ? '+' : '') + Math.round(m.yoy * 100) + '%</text>';
     }
+    /* 整列透明热区放最上层：悬停/点击都落在同一列上，小柱子也好点 */
+    o += '<rect class="m-hit" x="' + (L + step * i).toFixed(1) + '" y="' + T + '" width="' + step.toFixed(1)
+      + '" height="' + (ih + 30) + '" fill="transparent" data-tip="' + esc(pmMonthTip(m)) + '"/>';
+    o += '</g>';
   }
   return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="'
     + esc(PM_Y + ' 年 1 至 ' + PM_M + ' 月销售额与 ' + (+PM_Y - 1) + ' 年同月对比') + '" xmlns="http://www.w3.org/2000/svg">' + o + '</svg>';
@@ -5414,37 +5526,66 @@ function pmMonthTable(st){
   var h = '', i, ms = st.months;
   for(i=0;i<ms.length;i++){
     var r = ms[i];
-    h += '<tr><td>' + r.m + ' 月</td><td>' + fmtWanF(r.s) + '</td><td>' + pmVol(r.v) + '</td><td>'
-      + (r.v > 0 ? (r.s/r.v).toFixed(2) : '—') + '</td><td>' + pmPillR(r.yoy, r.s, r.last)
+    var on = PM_FLT.m === r.m;
+    var tip = pmMonthTip(r);
+    h += '<tr class="pm-mrow' + (on ? ' pm-sel' : '') + '" data-pmf="m" data-pmv="' + r.m
+      + '" tabindex="0" role="button" data-tip="' + esc(tip) + '"><td>' + r.m + ' 月'
+      + (on ? '<span class="pm-on-dot">已选</span>' : '') + '</td><td>' + fmtWanF(r.s) + '</td><td>' + pmVol(r.v)
+      + '</td><td>' + (r.v > 0 ? (r.s/r.v).toFixed(2) : '—') + '</td><td>' + pmPillR(r.yoy, r.s, r.last)
       + '</td><td>' + pmPillR(r.mom, r.s, r.prev) + '</td></tr>';
   }
-  h += '<tr class="pm-tot"><td>合计（1–' + PM_M + ' 月）</td><td>' + fmtWanF(st.curTot) + '</td><td>'
-    + pmVol(st.curV) + '</td><td>' + (st.curV > 0 ? (st.curTot/st.curV).toFixed(2) : '—')
-    + '</td><td>' + pmPillR(st.yoyTot, st.curTot, st.lastTot) + '</td><td>—</td></tr>';
+  var totTip = '1–' + PM_M + ' 月合计：销售额 ' + fmtWanF(st.full.curTot) + '，销量 ' + pmVol(st.full.curV)
+    + '，去年同期 ' + fmtWanF(st.full.lastTot) + '，同比 ' + pmYoyTxt(st.full.yoyTot, st.full.curTot, st.full.lastTot);
+  h += '<tr class="pm-tot" data-tip="' + esc(totTip) + '"><td>合计（1–' + PM_M + ' 月）</td><td>' + fmtWanF(st.full.curTot) + '</td><td>'
+    + pmVol(st.full.curV) + '</td><td>' + (st.full.curV > 0 ? (st.full.curTot/st.full.curV).toFixed(2) : '—')
+    + '</td><td>' + pmPillR(st.full.yoyTot, st.full.curTot, st.full.lastTot) + '</td><td>—</td></tr>';
   return h;
 }
 
-/* ---------- 区域 / 渠道 / 归因 区块 ---------- */
+/* ---------- 区域 / 渠道 / 人员 / 归因 区块 ---------- */
+function pmBarTip(r, total, opt, isOther){
+  if(isOther){
+    return r.name + '：销售额 ' + fmtWanF(r.s) + '（占 ' + (total > 0 ? (r.s/total*100).toFixed(1) : '0.0') + '%），去年同期 '
+      + fmtWanF(r.last) + '，同比 ' + pmYoyTxt(r.yoy, r.s, r.last) + '，增减 ' + fmtWanSignedF(r.s - r.last);
+  }
+  var t = r.name + '：销售额 ' + fmtWanF(r.s) + '，占 ' + (total > 0 ? (r.s/total*100).toFixed(1) : '0.0') + '%'
+    + '；去年同期 ' + fmtWanF(r.last) + '，同比 ' + pmYoyTxt(r.yoy, r.s, r.last)
+    + '（增减 ' + fmtWanSignedF(r.diff) + '）';
+  if(opt && opt.dim){
+    var on = PM_FLT[opt.dim] === r.name;
+    t += on ? '；当前已选，点击取消筛选'
+            : '；点击只看' + (opt.dim === 'pv' ? '该省' : (opt.dim === 'ch' ? '该渠道' : '该责任人'));
+  }
+  return t;
+}
 function pmBarsHtml(rows, total, opt){
   opt = opt || {};
   var maxN = opt.maxN || 10;
-  if(!rows.length || !(total > 0)) return '<div class="pm-empty">该产品在 ' + PM_Y + ' 年暂无销售记录</div>';
+  if(!rows.length || !(total > 0))
+    return '<div class="pm-empty">' + (pmHasFlt() ? '当前下钻条件下无销售记录' : ('该产品在 ' + PM_Y + ' 年暂无销售记录')) + '</div>';
   var shown = rows.slice(0, maxN);
   var maxS = shown[0].s || 1;
+  var shTot = (opt && opt.shareTotal > 0) ? opt.shareTotal : total;
   var h = '';
-  function rowHtml(r, isOther){
+  function rowHtml(r, isOther, idx){
     var w = r.s > 0 ? Math.max(2, r.s / maxS * 100) : 0;
-    return '<div class="pm-bar' + (isOther ? ' oth' : '') + '"><span class="nm">' + esc(r.name) + '</span>'
+    var on = !isOther && opt.dim && PM_FLT[opt.dim] === r.name;
+    var attr = '';
+    if(!isOther && opt.dim){
+      attr = ' data-pmf="' + opt.dim + '" data-pmv="' + esc(r.name) + '" tabindex="0" role="button"';
+    }
+    return '<div class="pm-bar' + (isOther ? ' oth' : '') + (opt.dim ? ' clk' : '') + (on ? ' on' : '') + '"' + attr
+      + ' data-tip="' + esc(pmBarTip(r, shTot, opt, isOther)) + '"><span class="nm">' + esc(r.name) + '</span>'
       + '<span class="tr"><i style="width:' + w.toFixed(1) + '%"></i></span>'
-      + '<b>' + fmtWanF(r.s) + '</b><em>' + (r.s/total*100).toFixed(1) + '%</em>'
+      + '<b>' + fmtWanF(r.s) + '</b><em>' + (shTot > 0 ? (r.s/shTot*100).toFixed(1) : '0.0') + '%</em>'
       + pmPillR(r.yoy, r.s, r.last) + '</div>';
   }
-  for(var i=0;i<shown.length;i++) h += rowHtml(shown[i], false);
+  for(var i=0;i<shown.length;i++) h += rowHtml(shown[i], false, i);
   if(rows.length > maxN){
     var rs = 0, rl = 0;
     for(i=maxN;i<rows.length;i++){ rs += rows[i].s; rl += rows[i].last; }
     h += rowHtml({name:'其余 ' + (rows.length - maxN) + ' 个', s: rs, last: rl,
-      yoy: rl > 0 ? (rs - rl)/rl : null}, true);
+      yoy: rl > 0 ? (rs - rl)/rl : null}, true, maxN);
   }
   return h;
 }
@@ -5454,8 +5595,12 @@ function pmRgChips(rgRows, total){
   var h = '<div class="pm-rgchips">';
   for(var i=0;i<rgRows.length;i++){
     if(!(rgRows[i].s > 0)) continue;
-    h += '<span class="pm-rgchip">' + esc(rgRows[i].name) + ' <b>' + fmtWanF(rgRows[i].s) + '</b> · '
-      + (rgRows[i].s/total*100).toFixed(1) + '%</span>';
+    var r = rgRows[i];
+    var pvs = (RG_PROV[r.name] || []).join('、');
+    var tip = r.name + '：销售额 ' + fmtWanF(r.s) + '（占 ' + (total > 0 ? (r.s/total*100).toFixed(1) : '0.0') + '%）'
+      + (pvs ? '；含省份：' + pvs : '');
+    h += '<span class="pm-rgchip" data-tip="' + esc(tip) + '">' + esc(r.name) + ' <b>' + fmtWanF(r.s) + '</b> · '
+      + (r.s/total*100).toFixed(1) + '%</span>';
   }
   return h + '</div>';
 }
@@ -5471,21 +5616,48 @@ function pmTopName(rows, dir){
   return best;
 }
 
-function pmSummaryMonthly(st){
+function pmSummaryMonthly(st, selM){
   var best = null, worst = null, i, ms = st.months;
   for(i=0;i<ms.length;i++){
     if(!(ms[i].s > 0)) continue;
     if(!best || ms[i].s > best.s) best = ms[i];
     if(!worst || ms[i].s < worst.s) worst = ms[i];
   }
-  var h = PM_Y + ' 年 1–' + PM_M + ' 月累计 <b>' + fmtWanF(st.curTot) + '</b>';
-  h += '（同比 <b class="' + dirCls(st.yoyTot) + '">' + fmtPctSign(st.yoyTot) + '</b>）；';
+  var fullS = st.full.curTot, fullL = st.full.lastTot;
+  var fullYoy = fullL > 0 ? (fullS - fullL)/fullL : null;
+  var h;
+  if(selM){
+    var a = ms[selM - 1];
+    h = PM_Y + ' 年 ' + selM + ' 月销售额 <b>' + fmtWanF(a.s) + '</b>，同比 <b class="' + dirCls(a.yoy) + '">'
+      + pmYoyTxt(a.yoy, a.s, a.last) + '</b>，环比 <b class="' + dirCls(a.mom) + '">'
+      + (a.mom === null ? '—' : fmtPctSign(a.mom)) + '</b>；1–' + PM_M + ' 月累计 <b>' + fmtWanF(fullS)
+      + '</b>（同比 <b class="' + dirCls(fullYoy) + '">' + pmYoyTxt(fullYoy, fullS, fullL) + '</b>）。';
+    if(selM === PM_M && PM_PARTIAL) h += PM_M + ' 月为 1–' + PM_CUT_DAY + ' 日实际值（未含全月）。';
+    return h;
+  }
+  h = PM_Y + ' 年 1–' + PM_M + ' 月累计 <b>' + fmtWanF(fullS) + '</b>（同比 <b class="' + dirCls(fullYoy) + '">'
+    + pmYoyTxt(fullYoy, fullS, fullL) + '</b>）；';
   h += PM_M + ' 月 <b>' + fmtWanF(st.latest.s) + '</b>，同比 <b class="' + dirCls(st.latest.yoy) + '">'
-    + fmtPctSign(st.latest.yoy) + '</b>、环比 <b class="' + dirCls(st.latest.mom) + '">' + fmtPctSign(st.latest.mom) + '</b>。';
+    + pmYoyTxt(st.latest.yoy, st.latest.s, st.latest.last) + '</b>、环比 <b class="' + dirCls(st.latest.mom) + '">'
+    + (st.latest.mom === null ? '—' : fmtPctSign(st.latest.mom)) + '</b>。';
   if(best && worst && ms.length > 1){
     h += '最高 ' + best.m + ' 月（' + fmtWanF(best.s) + '），最低 ' + worst.m + ' 月（' + fmtWanF(worst.s) + '）。';
   }
   if(PM_PARTIAL) h += PM_M + ' 月为 1–' + PM_CUT_DAY + ' 日实际值（未含全月）。';
+  return h;
+}
+
+function pmSelSummary(dim, rows, baseTot){
+  var label = dim === 'pv' ? '省份' : (dim === 'ch' ? '渠道' : '责任人');
+  var val = PM_FLT[dim];
+  if(!rows.length || !(rows[0].s > 0 && rows.length === 1 && rows[0].name === val))
+    return '已选' + label + ' <b>' + esc(val) + '</b>：当前下钻条件下无销售。';
+  var r = rows[0];
+  var h = '已选' + label + ' <b>' + esc(val) + '</b>：销售额 <b>' + fmtWanF(r.s) + '</b>';
+  if(baseTot > 0) h += '，占当前条件下各' + label + '合计的 <b>' + (r.s/baseTot*100).toFixed(1) + '%</b>';
+  h += '；同比 <b class="' + dirCls(r.yoy) + '">' + pmYoyTxt(r.yoy, r.s, r.last) + '</b>';
+  if(r.last > 0) h += '（去年同期 ' + fmtWanF(r.last) + '，增减 ' + fmtWanSignedF(r.diff) + '）';
+  h += '。点击下方条形或顶部 × 可取消。';
   return h;
 }
 
@@ -5494,8 +5666,8 @@ function pmSummaryRegion(provRows, total){
   if(!pos.length) return '';
   var top3 = pos.slice(0, 3), top3S = 0;
   for(var i=0;i<top3.length;i++) top3S += top3[i].s;
-  var h = '全国 <b>' + pos.length + '</b> 个省份有销售，TOP' + top3.length + '（'
-    + top3.map(function(r){ return esc(r.name); }).join('、') + '）合计占 <b>' + (top3S/total*100).toFixed(1) + '%</b>。';
+  var h = '共 <b>' + pos.length + '</b> 个省份有销售，TOP' + top3.length + '（'
+    + top3.map(function(r){ return esc(r.name); }).join('、') + '）合计占 <b>' + (total > 0 ? (top3S/total*100).toFixed(1) : '0.0') + '%</b>。';
   var bp = pmTopName(provRows, 1), bn = pmTopName(provRows, -1);
   if(bp) h += '<b>' + esc(bp.name) + '</b>同比增量最大（<b class="up">' + fmtWanSignedF(bp.diff) + '</b>）';
   if(bn) h += (bp ? '；' : '') + '<b>' + esc(bn.name) + '</b>降幅最大（<b class="down">' + fmtWanSignedF(bn.diff) + '</b>）';
@@ -5507,10 +5679,38 @@ function pmSummaryChannel(chRows, total){
   if(!pos.length) return '';
   var top = pos[0];
   var h = '渠道以 <b>' + esc(top.name) + '</b> 为主（<b>' + fmtWanF(top.s) + '</b>，占 '
-    + (top.s/total*100).toFixed(1) + '%，同比 <b class="' + dirCls(top.yoy) + '">' + fmtPctSign(top.yoy) + '</b>）';
+    + (total > 0 ? (top.s/total*100).toFixed(1) : '0.0') + '%，同比 <b class="' + dirCls(top.yoy) + '">'
+    + pmYoyTxt(top.yoy, top.s, top.last) + '</b>）';
   var bp = pmTopName(chRows, 1), bn = pmTopName(chRows, -1);
   if(bp) h += '；<b>' + esc(bp.name) + '</b> 增量最大（<b class="up">' + fmtWanSignedF(bp.diff) + '</b>）';
   if(bn) h += '，<b>' + esc(bn.name) + '</b>降幅最大（<b class="down">' + fmtWanSignedF(bn.diff) + '</b>）';
+  return h + '。';
+}
+
+function pmSummaryOwner(rows, total){
+  var pos = rows.filter(function(r){ return r.s > 0; });
+  var zero = rows.filter(function(r){ return !(r.s > 0); });
+  if(!pos.length) return '';
+  var top = pos[0];
+  if(pos.length === 1){
+    var h1 = '共 <b>1</b> 位责任人有销售，由<b>' + esc(top.name) + '</b>负责（<b>'
+      + fmtWanF(top.s) + '</b>，占 <b>100.0%</b>';
+    h1 += top.last > 0 ? '，同比 <b class="' + dirCls(top.yoy) + '">' + fmtPctSign(top.yoy) + '</b>' : '，去年同期无销售';
+    return h1 + '）。';
+  }
+  var h = '共 <b>' + pos.length + '</b> 位责任人有销售，<b>' + esc(top.name) + '</b> 贡献最大（<b>'
+    + fmtWanF(top.s) + '</b>，占 <b>' + (total > 0 ? (top.s / total * 100).toFixed(1) : '0.0') + '%</b>';
+  if(top.last > 0) h += '，同比 <b class="' + dirCls(top.yoy) + '">' + fmtPctSign(top.yoy) + '</b>';
+  else h += '，去年同期无销售';
+  h += '）';
+  var bp = pmTopName(pos, 1), bn = pmTopName(pos, -1);
+  if(bp && bp !== top && Math.abs(bp.diff) >= 500)
+    h += '；<b>' + esc(bp.name) + '</b>同比增量最大（<b class="up">' + fmtWanSignedF(bp.diff) + '</b>）';
+  if(bn && bn !== top && Math.abs(bn.diff) >= 500)
+    h += '，<b>' + esc(bn.name) + '</b>降幅最大（<b class="down">' + fmtWanSignedF(bn.diff) + '</b>）';
+  if(zero.length)
+    h += '；' + zero.map(function(r){ return '<b>' + esc(r.name) + '</b>'; }).join('、')
+      + '去年同期有销售、本期为 0';
   return h + '。';
 }
 
@@ -5518,14 +5718,14 @@ function pmSummaryAttr(st, provRows, chRows, vp){
   var net = st.curTot - st.lastTot;
   var h = '', i;
   if(!st.hasBase){
-    h = '去年同期无销售，' + PM_Y + ' 年 1–' + PM_M + ' 月新增销售额 <b>' + fmtWanF(st.curTot) + '</b>。';
+    h = '去年同期无销售，' + PM_Y + ' 年 ' + (PM_FLT.m ? PM_FLT.m + ' 月' : '1–' + PM_M + ' 月') + '新增销售额 <b>' + fmtWanF(st.curTot) + '</b>。';
     var p0 = provRows.slice().sort(function(a,b){ return b.s - a.s; })[0];
     var c0 = chRows.slice().sort(function(a,b){ return b.s - a.s; })[0];
     if(p0 && p0.s > 0) h += '省份端 <b>' + esc(p0.name) + '</b> 贡献最大（<b>' + fmtWanF(p0.s) + '</b>）；';
     if(c0 && c0.s > 0) h += '渠道端 <b>' + esc(c0.name) + '</b> 贡献最大（<b>' + fmtWanF(c0.s) + '</b>）。';
     return h;
   }
-  h += '年内累计同比 <b class="' + dirCls(st.yoyTot) + '">' + fmtPctSign(st.yoyTot) + '</b>（<b class="'
+  h += (PM_FLT.m ? PM_FLT.m + ' 月同比' : '年内累计同比') + ' <b class="' + dirCls(st.yoyTot) + '">' + fmtPctSign(st.yoyTot) + '</b>（<b class="'
     + dirCls(net) + '">' + fmtWanSignedF(net) + '</b>）。';
   var provPos = provRows.filter(function(r){ return r.diff > 0.5; }).sort(function(a,b){ return b.diff - a.diff; });
   var provNeg = provRows.filter(function(r){ return r.diff < -0.5; }).sort(function(a,b){ return a.diff - b.diff; });
@@ -5559,18 +5759,66 @@ function pmSummaryAttr(st, provRows, chRows, vp){
   return h + '。';
 }
 
+/* ---------- 筛选条与口径标签 ---------- */
+function pmFChip(dim, val, text){
+  return '<button type="button" class="pm-fchip" data-pmf="' + dim + '" data-pmv="' + esc(val)
+    + '" data-tip="点击取消该筛选"><span>' + esc(text) + '</span><i aria-hidden="true">×</i></button>';
+}
+function pmFBar(){
+  var h = '<div class="pm-fbar">';
+  if(!pmHasFlt()){
+    h += '<span class="pm-fbar-lbl">提示：点击下方<b>月份</b>、<b>省份</b>、<b>渠道</b>或<b>责任人</b>，可下钻查看对应销售情况</span>';
+  }else{
+    h += '<span class="pm-fbar-lbl">当前下钻：</span><span class="pm-fchips">';
+    if(PM_FLT.m) h += pmFChip('m', String(PM_FLT.m), PM_FLT.m + ' 月');
+    if(PM_FLT.pv) h += pmFChip('pv', PM_FLT.pv, '省份 · ' + PM_FLT.pv);
+    if(PM_FLT.ch) h += pmFChip('ch', PM_FLT.ch, '渠道 · ' + PM_FLT.ch);
+    if(PM_FLT.ow) h += pmFChip('ow', PM_FLT.ow, '责任人 · ' + PM_FLT.ow);
+    h += '<button type="button" class="pm-fclear" data-pm-clear="1">清除全部</button></span>';
+  }
+  h += '</div>';
+  return h;
+}
+function pmBaseWord(){ return PM_FLT.m ? PM_FLT.m + ' 月' : '全年累计'; }
+function pmSliceSuffix(skip){
+  var p = [];
+  if(PM_FLT.pv && skip !== 'pv') p.push(PM_FLT.pv);
+  if(PM_FLT.ch && skip !== 'ch') p.push(PM_FLT.ch);
+  if(PM_FLT.ow && skip !== 'ow') p.push(PM_FLT.ow);
+  return p.length ? ' · 已筛 ' + p.join(' / ') : '';
+}
+
+function pmKpiTip(label, cur, last, rate, diff, extra){
+  var t = label + '：' + fmtMoney(cur) + '；去年同期 ' + fmtMoney(last)
+    + '，同比 ' + pmYoyTxt(rate, cur, last) + (diff !== null && diff !== undefined ? '（增减 ' + fmtWanSignedF(diff) + '）' : '');
+  if(extra) t += '；' + extra;
+  return t;
+}
+
 function pmBuild(item){
   var idx = pmIndex(), meta = null, i;
   for(i=0;i<idx.length;i++){ if(idx[i].name === item){ meta = idx[i]; break; } }
   if(!meta) meta = {name:item, ca:'', s:0, v:0};
-  var st = pmStats(item);
-  var provRows = pmDimData(item, 'pv');
+  var fAll = pmFltAll('');
+  var st = pmStats(item, fAll);
+  var stSlice = PM_FLT.m ? pmStats(item, pmFltAll('m')) : st;
+  var selM = PM_FLT.m || 0;
+  /* 区域 / 渠道 / 人员：列表严格按「全部已选条件」取数（点省份就只剩该省，点责任人只剩该人）；
+     另算一份「去掉自身维度筛选」的同维度合计，只用于展示已选行占同维度总盘的比例。 */
+  var provRows = pmDimData(item, 'pv', fAll, '');
   provRows.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
-  var chRows = pmDimData(item, 'ch');
+  var chRows = pmDimData(item, 'ch', fAll, '');
   chRows.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
-  var ownRows = pmOwnerData(item);
+  var ownRows = pmOwnerData(item, fAll, '');
   ownRows.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
-  var rgRows = pmDimData(item, 'rg');
+  var provBase = pmDimData(item, 'pv', pmFltAll('pv'), 'pv');
+  var chBase = pmDimData(item, 'ch', pmFltAll('ch'), 'ch');
+  var ownBase = pmOwnerData(item, pmFltAll('ow'), 'ow');
+  var provBaseTot = pmSumRows(provBase).s, chBaseTot = pmSumRows(chBase).s, ownBaseTot = pmSumRows(ownBase).s;
+  var rgRows = pmDimData(item, 'rg', fAll, '');
+  /* 增长归因：按全部已选条件，保证归因行合计 = 当前口径同比增减 */
+  var provAttr = provRows, chAttr = chRows, owAttr = ownRows;
+  var provTot = pmSumRows(provRows), chTot = pmSumRows(chRows), owTot = pmSumRows(ownRows);
   var vp = null;
   if(st.curV > 0 && st.lastV > 0 && st.curTot > 0 && st.lastTot > 0){
     var p = st.curTot / st.curV, p0 = st.lastTot / st.lastV;
@@ -5592,101 +5840,190 @@ function pmBuild(item){
   /* KPI */
   var vYoy = st.lastV > 0 ? (st.curV - st.lastV)/st.lastV : null;
   var pYoy = (st.price !== null && st.priceLast > 0) ? (st.price - st.priceLast)/st.priceLast : null;
-  var kpis = '<div class="pm-kpis">'
-    + '<div class="pm-kpi k-lead"><div class="pm-k-lbl">年内累计销售额（1–' + PM_M + ' 月）</div>'
-    + '<div class="pm-k-num">' + pmBigNum(st.curTot) + '</div>'
-    + '<div class="pm-k-sub">去年同期 <b>' + fmtWanF(st.lastTot) + '</b> ' + pmPillR(st.yoyTot, st.curTot, st.lastTot) + '</div></div>'
-    + '<div class="pm-kpi"><div class="pm-k-lbl">当月销售额' + (PM_PARTIAL ? '（' + PM_M + ' 月，截至 ' + PM_CUT_DAY + ' 日）' : '（' + PM_M + ' 月）') + '</div>'
-    + '<div class="pm-k-num">' + pmBigNum(st.latest.s) + '</div>'
-    + '<div class="pm-k-sub">同比 ' + pmPillR(st.latest.yoy, st.latest.s, st.latest.last)
-    + ' 环比 ' + pmPillR(st.latest.mom, st.latest.s, st.latest.prev) + '</div></div>'
-    + '<div class="pm-kpi"><div class="pm-k-lbl">累计销量</div>'
-    + '<div class="pm-k-num">' + pmVolNum(st.curV) + '</div>'
-    + '<div class="pm-k-sub">去年同期 <b>' + pmVol(st.lastV) + '</b> ' + pmPillR(vYoy, st.curV, st.lastV) + '</div></div>'
-    + '<div class="pm-kpi"><div class="pm-k-lbl">累计均价</div>'
-    + '<div class="pm-k-num">' + (st.price !== null ? '<span>' + st.price.toFixed(2) + '</span><small>元/件</small>' : '—') + '</div>'
-    + '<div class="pm-k-sub">去年同期 <b>' + (st.priceLast !== null ? st.priceLast.toFixed(2) + ' 元' : '—') + '</b> ' + pill(pYoy, true) + '</div></div>'
-    + '</div>';
+  var kpis;
+  if(PM_FLT.m){
+    var mm0 = st.latest, kn = PM_FLT.m;
+    var momLbl = kn === 1 ? '去年 12 月' : (kn - 1) + ' 月';
+    var alignNote = (kn === PM_M && PM_PARTIAL) ? '（按同期 1–' + PM_CUT_DAY + ' 日对齐）' : '';
+    var momCut = (kn === PM_M && PM_PARTIAL) ? '上月按 1–' + PM_CUT_DAY + ' 日截断' : '上月全月';
+    kpis = '<div class="pm-kpis">'
+      + '<div class="pm-kpi k-lead" data-tip="' + esc(pmKpiTip(kn + ' 月销售额', st.curTot, st.lastTot, st.yoyTot, st.curTot - st.lastTot, '去年同期为同月' + alignNote)) + '">'
+      + '<div class="pm-k-lbl">' + kn + ' 月销售额</div>'
+      + '<div class="pm-k-num">' + pmBigNum(st.curTot) + '</div>'
+      + '<div class="pm-k-sub">去年同期 <b>' + fmtWanF(st.lastTot) + '</b> ' + pmPillR(st.yoyTot, st.curTot, st.lastTot) + '</div></div>'
+      + '<div class="pm-kpi" data-tip="' + esc(kn + ' 月环比：本月 ' + fmtMoney(mm0.s) + '，' + momLbl + '同期 ' + fmtMoney(mm0.prev) + '，环比 ' + (mm0.mom === null ? '—' : fmtPctSign(mm0.mom)) + '（' + momCut + '）') + '">'
+      + '<div class="pm-k-lbl">' + kn + ' 月环比（vs ' + momLbl + '）</div>'
+      + '<div class="pm-k-num ' + dirCls(mm0.mom) + '">' + (mm0.mom === null ? '—' : fmtPctSign(mm0.mom)) + '</div>'
+      + '<div class="pm-k-sub">本月 <b>' + fmtWanF(mm0.s) + '</b> · 上月同期 <b>' + fmtWanF(mm0.prev) + '</b></div></div>'
+      + '<div class="pm-kpi" data-tip="' + esc(pmKpiTip(kn + ' 月销量', st.curV, st.lastV, vYoy, st.curV - st.lastV, '去年同月销量（同期日对齐）')) + '">'
+      + '<div class="pm-k-lbl">' + kn + ' 月销量</div>'
+      + '<div class="pm-k-num">' + pmVolNum(st.curV) + '</div>'
+      + '<div class="pm-k-sub">去年同期 <b>' + pmVol(st.lastV) + '</b> ' + pmPillR(vYoy, st.curV, st.lastV) + '</div></div>'
+      + '<div class="pm-kpi" data-tip="' + esc(pmKpiTip(kn + ' 月均价', st.curTot, st.lastTot, pYoy, null, '均价 = 销售额 / 销量；去年同月 ' + (st.priceLast !== null ? st.priceLast.toFixed(2) + ' 元/件' : '—'))) + '">'
+      + '<div class="pm-k-lbl">' + kn + ' 月均价</div>'
+      + '<div class="pm-k-num">' + (st.price !== null ? '<span>' + st.price.toFixed(2) + '</span><small>元/件</small>' : '—') + '</div>'
+      + '<div class="pm-k-sub">去年同期 <b>' + (st.priceLast !== null ? st.priceLast.toFixed(2) + ' 元' : '—') + '</b> ' + pill(pYoy, true) + '</div></div>'
+      + '</div>';
+  }else{
+    kpis = '<div class="pm-kpis">'
+      + '<div class="pm-kpi k-lead" data-tip="' + esc(pmKpiTip('年内累计销售额（1–' + PM_M + ' 月）', st.curTot, st.lastTot, st.yoyTot, st.curTot - st.lastTot, '全渠道 · 全国' + (pmSliceSuffix('') ? pmSliceSuffix('') : ''))) + '">'
+      + '<div class="pm-k-lbl">年内累计销售额（1–' + PM_M + ' 月）</div>'
+      + '<div class="pm-k-num">' + pmBigNum(st.curTot) + '</div>'
+      + '<div class="pm-k-sub">去年同期 <b>' + fmtWanF(st.lastTot) + '</b> ' + pmPillR(st.yoyTot, st.curTot, st.lastTot) + '</div></div>'
+      + '<div class="pm-kpi" data-tip="' + esc(pmKpiTip(PM_M + ' 月销售额', st.latest.s, st.latest.last, st.latest.yoy, st.latest.s - st.latest.last, '环比 ' + (st.latest.mom === null ? '—' : fmtPctSign(st.latest.mom)) + '（上月同期 ' + fmtWanF(st.latest.prev) + '）')) + '">'
+      + '<div class="pm-k-lbl">当月销售额' + (PM_PARTIAL ? '（' + PM_M + ' 月，截至 ' + PM_CUT_DAY + ' 日）' : '（' + PM_M + ' 月）') + '</div>'
+      + '<div class="pm-k-num">' + pmBigNum(st.latest.s) + '</div>'
+      + '<div class="pm-k-sub">同比 ' + pmPillR(st.latest.yoy, st.latest.s, st.latest.last)
+      + ' 环比 ' + pmPillR(st.latest.mom, st.latest.s, st.latest.prev) + '</div></div>'
+      + '<div class="pm-kpi" data-tip="' + esc(pmKpiTip('累计销量', st.curV, st.lastV, vYoy, st.curV - st.lastV, '去年同期销量（同期日对齐）')) + '">'
+      + '<div class="pm-k-lbl">累计销量</div>'
+      + '<div class="pm-k-num">' + pmVolNum(st.curV) + '</div>'
+      + '<div class="pm-k-sub">去年同期 <b>' + pmVol(st.lastV) + '</b> ' + pmPillR(vYoy, st.curV, st.lastV) + '</div></div>'
+      + '<div class="pm-kpi" data-tip="' + esc('累计均价：' + (st.price !== null ? st.price.toFixed(2) + ' 元/件' : '—') + '；去年同期 ' + (st.priceLast !== null ? st.priceLast.toFixed(2) + ' 元/件' : '—') + '；同比 ' + pmYoyTxt(pYoy, st.curTot, st.lastTot) + '（均价 = 销售额 / 销量，同比同时受结构变化影响）') + '">'
+      + '<div class="pm-k-lbl">累计均价</div>'
+      + '<div class="pm-k-num">' + (st.price !== null ? '<span>' + st.price.toFixed(2) + '</span><small>元/件</small>' : '—') + '</div>'
+      + '<div class="pm-k-sub">去年同期 <b>' + (st.priceLast !== null ? st.priceLast.toFixed(2) + ' 元' : '—') + '</b> ' + pill(pYoy, true) + '</div></div>'
+      + '</div>';
+  }
 
   /* 月度销售 */
+  var monthSliceTip = pmSliceSuffix('m');   /* 月份切片不影响月度走势本身，只高亮 */
+  var selLabel = PM_FLT.m ? ' · 已选 ' + PM_FLT.m + ' 月' : '';
   var secMonth = '<div class="pm-sec">'
-    + '<div class="pm-sec-hd"><h3>月度销售走势</h3><span class="pm-note">' + PM_Y + ' 年 1–' + PM_M + ' 月 · 柱下 % 为同比</span></div>'
-    + '<div class="pm-sum">' + pmSummaryMonthly(st) + '</div>'
+    + '<div class="pm-sec-hd"><h3>月度销售走势</h3><span class="pm-note">' + PM_Y + ' 年 1–' + PM_M + ' 月 · 柱下 % 为同比'
+    + (monthSliceTip ? monthSliceTip : '') + selLabel + ' · 点击柱子或下表行可只看该月</span></div>'
+    + '<div class="pm-sum">' + pmSummaryMonthly(stSlice, selM) + '</div>'
     + '<div class="pm-legend"><span><i style="background:#2563EB"></i>' + PM_Y + ' 年</span>'
     + '<span><i style="background:#CBD5E1"></i>' + (+PM_Y - 1) + ' 年同月</span>'
     + '<span>环比：最新月对比上月同期（按日对齐），此前各月对比完整上月</span></div>'
-    + '<div class="pm-chartbox">' + pmChart(st) + '</div>'
+    + '<div class="pm-chartbox">' + pmChart(stSlice, selM) + '</div>'
     + '<div class="pm-tblbox"><table class="pm-tbl"><thead><tr><th>月份</th><th>销售额</th><th>销量</th>'
-    + '<th>均价（元/件）</th><th>同比</th><th>环比</th></tr></thead><tbody>' + pmMonthTable(st) + '</tbody></table></div>'
+    + '<th>均价（元/件）</th><th>同比</th><th>环比</th></tr></thead><tbody>' + pmMonthTable(stSlice) + '</tbody></table></div>'
     + '</div>';
 
   /* 同比环比对比 */
-  var lat = st.latest;
-  var alignNote = PM_PARTIAL ? '（按同期 1–' + PM_CUT_DAY + ' 日对齐）' : '';
+  var cmpM = PM_FLT.m || PM_M;
+  var lat = stSlice.months[cmpM - 1];
+  var cmpAlignNote = (cmpM === PM_M && PM_PARTIAL) ? '（按同期 1–' + PM_CUT_DAY + ' 日对齐）' : '';
+  var cmpTitle = PM_FLT.m ? (PM_FLT.m + ' 月同比环比对比') : '同比环比对比';
+  var cmpNote = (cmpM === PM_M && PM_PARTIAL) ? '当月为 1–' + PM_CUT_DAY + ' 日实际值，对比期按同期日对齐' : '按月对比';
   var cmp = '<div class="pm-sec">'
-    + '<div class="pm-sec-hd"><h3>同比环比对比</h3><span class="pm-note">' + (PM_PARTIAL ? '当月为 1–' + PM_CUT_DAY + ' 日实际值，对比期按同期日对齐' : '按月对比') + '</span></div>'
+    + '<div class="pm-sec-hd"><h3>' + cmpTitle + '</h3><span class="pm-note">' + cmpNote + '</span></div>'
     + '<div class="pm-cmp">'
-    + '<div class="pm-cmp-card"><div class="k">' + PM_M + ' 月同比（vs ' + (+PM_Y - 1) + ' 年 ' + PM_M + ' 月）</div>'
-    + '<div class="v ' + dirCls(lat.yoy) + '">' + (lat.yoy === null ? (lat.s > 0 ? '新增' : '—') : fmtPctSign(lat.yoy)) + '</div>'
-    + '<div class="s">本期 <b>' + fmtWanF(lat.s) + '</b>，去年同期 <b>' + fmtWanF(lat.last) + '</b>' + alignNote + '</div></div>'
-    + '<div class="pm-cmp-card"><div class="k">' + PM_M + ' 月环比（vs ' + (PM_M === 1 ? '去年 12 月' : (PM_M - 1) + ' 月') + '）</div>'
+    + '<div class="pm-cmp-card" data-tip="' + esc(cmpM + ' 月：本期 ' + fmtMoney(lat.s) + '，去年同月 ' + fmtMoney(lat.last) + '，同比增减 ' + fmtWanSignedF(lat.s - lat.last) + '（' + pmYoyTxt(lat.yoy, lat.s, lat.last) + '）') + '"><div class="k">' + cmpM + ' 月同比（vs ' + (+PM_Y - 1) + ' 年 ' + cmpM + ' 月）</div>'
+    + '<div class="v ' + dirCls(lat.yoy) + '">' + pmYoyTxt(lat.yoy, lat.s, lat.last) + '</div>'
+    + '<div class="s">本期 <b>' + fmtWanF(lat.s) + '</b>，去年同期 <b>' + fmtWanF(lat.last) + '</b>' + cmpAlignNote + '</div></div>'
+    + '<div class="pm-cmp-card" data-tip="' + esc(cmpM + ' 月环比：本期 ' + fmtMoney(lat.s) + '，上月同期 ' + fmtMoney(lat.prev) + '，环比 ' + (lat.mom === null ? '—' : fmtPctSign(lat.mom)) + '；增减 ' + fmtWanSignedF(lat.s - lat.prev)) + '"><div class="k">' + cmpM + ' 月环比（vs ' + (cmpM === 1 ? '去年 12 月' : (cmpM - 1) + ' 月') + '）</div>'
     + '<div class="v ' + dirCls(lat.mom) + '">' + (lat.mom === null ? '—' : fmtPctSign(lat.mom)) + '</div>'
-    + '<div class="s">本期 <b>' + fmtWanF(lat.s) + '</b>，上月同期 <b>' + fmtWanF(lat.prev) + '</b>' + (PM_PARTIAL ? '（按 1–' + PM_CUT_DAY + ' 日截断）' : '') + '</div></div>'
-    + '<div class="pm-cmp-card"><div class="k">年内累计同比（1–' + PM_M + ' 月）</div>'
-    + '<div class="v ' + dirCls(st.yoyTot) + '">' + (st.yoyTot === null ? (st.curTot > 0 ? '新增' : '—') : fmtPctSign(st.yoyTot)) + '</div>'
-    + '<div class="s">累计 <b>' + fmtWanF(st.curTot) + '</b>，去年同期 <b>' + fmtWanF(st.lastTot) + '</b>，增减 <b>' + fmtWanSignedF(st.curTot - st.lastTot) + '</b></div></div>'
+    + '<div class="s">本期 <b>' + fmtWanF(lat.s) + '</b>，上月同期 <b>' + fmtWanF(lat.prev) + '</b>' + (cmpM === PM_M && PM_PARTIAL ? '（按 1–' + PM_CUT_DAY + ' 日截断）' : '') + '</div></div>'
+    + '<div class="pm-cmp-card" data-tip="' + esc('1–' + PM_M + ' 月累计：本期 ' + fmtMoney(stSlice.full.curTot) + '，去年同期 ' + fmtMoney(stSlice.full.lastTot) + '，增减 ' + fmtWanSignedF(stSlice.full.curTot - stSlice.full.lastTot) + '（' + pmYoyTxt(stSlice.full.yoyTot, stSlice.full.curTot, stSlice.full.lastTot) + '）') + '"><div class="k">年内累计同比（1–' + PM_M + ' 月）' + (PM_FLT.m ? ' · 不随月份筛选变化' : '') + '</div>'
+    + '<div class="v ' + dirCls(stSlice.full.yoyTot) + '">' + pmYoyTxt(stSlice.full.yoyTot, stSlice.full.curTot, stSlice.full.lastTot) + '</div>'
+    + '<div class="s">累计 <b>' + fmtWanF(stSlice.full.curTot) + '</b>，去年同期 <b>' + fmtWanF(stSlice.full.lastTot) + '</b>，增减 <b>' + fmtWanSignedF(stSlice.full.curTot - stSlice.full.lastTot) + '</b></div></div>'
     + '</div></div>';
 
   /* 区域 / 渠道 */
-  var provC = pmContribRows(provRows, 4);
-  var chC = pmContribRows(chRows, 4);
+  var provC = pmContribRows(provAttr, 4);
+  var chC = pmContribRows(chAttr, 4);
+  var owC = pmContribRows(owAttr, 4);
   var secProv = '<div class="pm-sec">'
-    + '<div class="pm-sec-hd"><h3>区域销售情况</h3><span class="pm-note">按省份 · 全年累计</span></div>'
-    + (provRows.length ? '<div class="pm-sum">' + pmSummaryRegion(provRows, st.curTot) + '</div>' : '')
+    + '<div class="pm-sec-hd"><h3>区域销售情况</h3><span class="pm-note">按省份 · ' + pmBaseWord()
+    + (PM_FLT.pv ? ' · 已选 ' + esc(PM_FLT.pv) : '') + ' · 可点击</span></div>'
+    + '<div class="pm-sum">' + (PM_FLT.pv ? pmSelSummary('pv', provRows, provBaseTot)
+        : (provRows.length ? pmSummaryRegion(provRows, provTot.s) : '当前下钻条件下无销售。')) + '</div>'
     + (rgRows.length ? pmRgChips(rgRows, st.curTot) : '')
-    + '<div class="pm-bars">' + pmBarsHtml(provRows, st.curTot, {maxN: 10}) + '</div>'
-    + '<div class="pm-note" style="margin-top:6px">占比＝该省销售额 / 本品全国销售额；同比＝对比去年同期（同期日对齐）</div>'
+    + '<div class="pm-bars">' + pmBarsHtml(provRows, provTot.s, {maxN: 10, dim: 'pv', shareTotal: provBaseTot}) + '</div>'
+    + '<div class="pm-note" style="margin-top:6px">占比＝该省销售额 / 当前条件下各省合计；同比＝对比去年同期（同期日对齐）；'
+    + (PM_FLT.pv ? '再次点击该条形或顶部 × 取消省份筛选' : '点击省份只看该省') + '</div>'
     + '</div>';
   var secCh = '<div class="pm-sec">'
-    + '<div class="pm-sec-hd"><h3>渠道销售情况</h3><span class="pm-note">全渠道 · 全年累计</span></div>'
-    + (chRows.length ? '<div class="pm-sum">' + pmSummaryChannel(chRows, st.curTot) + '</div>' : '')
-    + '<div class="pm-bars">' + pmBarsHtml(chRows, st.curTot, {maxN: 10}) + '</div>'
-    + '<div class="pm-note" style="margin-top:6px">渠道名与看板一致（如多多买菜、兴盛优选、小象超市等）</div>'
+    + '<div class="pm-sec-hd"><h3>渠道销售情况</h3><span class="pm-note">全渠道 · ' + pmBaseWord()
+    + (PM_FLT.ch ? ' · 已选 ' + esc(PM_FLT.ch) : '') + ' · 可点击</span></div>'
+    + '<div class="pm-sum">' + (PM_FLT.ch ? pmSelSummary('ch', chRows, chBaseTot)
+        : (chRows.length ? pmSummaryChannel(chRows, chTot.s) : '当前下钻条件下无销售。')) + '</div>'
+    + '<div class="pm-bars">' + pmBarsHtml(chRows, chTot.s, {maxN: 10, dim: 'ch', shareTotal: chBaseTot}) + '</div>'
+    + '<div class="pm-note" style="margin-top:6px">渠道名与看板一致（如多多买菜、兴盛优选、小象超市等）；'
+    + (PM_FLT.ch ? '再次点击该条形或顶部 × 取消渠道筛选' : '点击渠道只看该渠道') + '</div>'
     + '</div>';
 
-  /* 人员（责任人）销售情况：与区域/渠道同一套条形口径，全年累计 */
+  /* 人员（责任人）销售情况：与区域/渠道同一套条形口径 */
   var secOwn = '<div class="pm-sec">'
-    + '<div class="pm-sec-hd"><h3>人员销售情况</h3><span class="pm-note">按责任人 · 全年累计</span></div>'
-    + (ownRows.length ? '<div class="pm-sum">' + pmSummaryOwner(ownRows, st.curTot) + '</div>' : '')
-    + '<div class="pm-bars">' + pmBarsHtml(ownRows, st.curTot, {maxN: 12}) + '</div>'
-    + '<div class="pm-note" style="margin-top:6px">责任人按当期归属：去年同月已按今年该渠道×省份的归属人重算，同仓多人共管时按今年销售额占比拆分；占比＝该责任人销售额 / 本品全国销售额</div>'
+    + '<div class="pm-sec-hd"><h3>人员销售情况</h3><span class="pm-note">按责任人 · ' + pmBaseWord()
+    + (PM_FLT.ow ? ' · 已选 ' + esc(PM_FLT.ow) : '') + ' · 可点击</span></div>'
+    + '<div class="pm-sum">' + (PM_FLT.ow ? pmSelSummary('ow', ownRows, ownBaseTot)
+        : (ownRows.length ? pmSummaryOwner(ownRows, owTot.s) : '当前下钻条件下无销售。')) + '</div>'
+    + '<div class="pm-bars">' + pmBarsHtml(ownRows, owTot.s, {maxN: 12, dim: 'ow', shareTotal: ownBaseTot}) + '</div>'
+    + '<div class="pm-note" style="margin-top:6px">责任人按当期归属：去年同月已按今年该渠道×省份的归属人重算，同仓多人共管时按今年销售额占比拆分；'
+    + '占比＝该责任人销售额 / 当前条件下各责任人合计；' + (PM_FLT.ow ? '再次点击该条形或顶部 × 取消责任人筛选' : '点击责任人只看其销售') + '</div>'
     + '</div>';
 
   /* 增长归因 */
   var atkHtml = '';
   if(vp){
     atkHtml = '<div class="pm-atk">'
-      + '<div><div class="k">量效应（销量变化）</div><div class="v ' + dirCls(vp.vol) + '">' + fmtWanSignedF(vp.vol) + '</div>'
+      + '<div data-tip="' + esc('量效应 =（今年销量 − 去年销量）× 去年均价 =（' + pmVol(st.curV) + ' − ' + pmVol(st.lastV) + '）× ' + vp.p0.toFixed(2) + ' 元/件 = ' + fmtWanSignedF(vp.vol)) + '"><div class="k">量效应（销量变化）</div><div class="v ' + dirCls(vp.vol) + '">' + fmtWanSignedF(vp.vol) + '</div>'
       + '<div class="s">销量 ' + pmVol(st.curV) + '（<b class="' + dirCls(vp.dQ) + '">' + fmtPctSign(vp.dQ) + '</b>）</div></div>'
-      + '<div><div class="k">价效应（均价变化）</div><div class="v ' + dirCls(vp.price) + '">' + fmtWanSignedF(vp.price) + '</div>'
+      + '<div data-tip="' + esc('价效应 = 今年销量 ×（今年均价 − 去年均价）= ' + pmVol(st.curV) + ' ×（' + vp.p.toFixed(2) + ' − ' + vp.p0.toFixed(2) + '）= ' + fmtWanSignedF(vp.price)) + '"><div class="k">价效应（均价变化）</div><div class="v ' + dirCls(vp.price) + '">' + fmtWanSignedF(vp.price) + '</div>'
       + '<div class="s">均价 ' + vp.p.toFixed(2) + ' 元/件（<b class="' + dirCls(vp.dP) + '">' + fmtPctSign(vp.dP) + '</b>）</div></div>'
-      + '<div><div class="k">合计同比增减</div><div class="v ' + dirCls(vp.diff) + '">' + fmtWanSignedF(vp.diff) + '</div>'
+      + '<div data-tip="' + esc('合计同比增减 = 今年销售额 − 去年销售额 = ' + fmtMoney(st.curTot) + ' − ' + fmtMoney(st.lastTot) + ' = ' + fmtWanSignedF(vp.diff) + '；= 量效应 + 价效应') + '"><div class="k">合计同比增减</div><div class="v ' + dirCls(vp.diff) + '">' + fmtWanSignedF(vp.diff) + '</div>'
       + '<div class="s">销售额 ' + fmtWanF(st.curTot) + '（<b class="' + dirCls(st.yoyTot) + '">' + fmtPctSign(st.yoyTot) + '</b>）</div></div>'
       + '</div>';
   } else if(st.curTot > 0) {
     atkHtml = '<div class="pm-note" style="margin-bottom:8px">去年同期无销量可比，量价拆解不适用（' + PM_Y + ' 年新增销售）。</div>';
   }
   var secAttr = '<div class="pm-sec">'
-    + '<div class="pm-sec-hd"><h3>增长归因</h3><span class="pm-note">年内累计同比 · 省份 / 渠道 / 量价</span></div>'
-    + '<div class="pm-sum">' + pmSummaryAttr(st, provRows, chRows, vp) + '</div>'
+    + '<div class="pm-sec-hd"><h3>增长归因</h3><span class="pm-note">' + (PM_FLT.m ? PM_FLT.m + ' 月同比' : '年内累计同比')
+    + ' · 省份 / 渠道 / 人员 / 量价' + (pmHasFlt() ? ' · 按当前下钻口径' : '') + '</span></div>'
+    + '<div class="pm-sum">' + pmSummaryAttr(st, provAttr, chAttr, vp) + '</div>'
     + atkHtml
     + '<div class="pm-at-h">省份贡献（同比增减额，按省份）</div>'
-    + (provC.shown.length || provC.restN ? pmAtHead() + '<div class="pm-atlist">' + pmAtRowsHtml(provC) + '</div>' : '<div class="pm-empty">无同比增减</div>')
+    + (provC.shown.length || provC.restN ? pmAtHead() + '<div class="pm-atlist">' + pmAtRowsHtml(provC, 'pv') + '</div>' : '<div class="pm-empty">无同比增减</div>')
     + '<div class="pm-at-h">渠道贡献（同比增减额，按渠道）</div>'
-    + (chC.shown.length || chC.restN ? pmAtHead() + '<div class="pm-atlist">' + pmAtRowsHtml(chC) + '</div>' : '<div class="pm-empty">无同比增减</div>')
+    + (chC.shown.length || chC.restN ? pmAtHead() + '<div class="pm-atlist">' + pmAtRowsHtml(chC, 'ch') + '</div>' : '<div class="pm-empty">无同比增减</div>')
+    + '<div class="pm-at-h">责任人贡献（同比增减额，按责任人）</div>'
+    + (owC.shown.length || owC.restN ? pmAtHead() + '<div class="pm-atlist">' + pmAtRowsHtml(owC, 'ow') + '</div>' : '<div class="pm-empty">无同比增减</div>')
     + '</div>';
 
-  return {head: head, body: kpis + secMonth + cmp + '<div class="pm-two">' + secProv + secCh + '</div>' + secOwn + secAttr};
+  return {head: head, body: pmFBar() + kpis + secMonth + cmp + '<div class="pm-two">' + secProv + secCh + '</div>' + secOwn + secAttr};
+}
+
+/* ---------- 弹窗交互（下钻切换 / 键盘可达） ---------- */
+function pmAfterRenderFocus(dim, val){
+  if(!dim) return;
+  try{
+    var body = document.getElementById('pmBody');
+    if(!body) return;
+    var els = body.querySelectorAll('[data-pmf="' + dim + '"][data-pmv="' + (window.CSS && CSS.escape ? CSS.escape(val) : val.replace(/"/g, '\\"')) + '"]');
+    if(els && els.length) els[0].focus({preventScroll: true});
+  }catch(e){}
+}
+function pmRefresh(dim, val){
+  var tip = document.getElementById('tipBox');
+  if(tip) tip.style.display = 'none';
+  var ov = document.getElementById('pmOverlay');
+  var top = ov ? ov.scrollTop : 0;
+  var dlg = document.getElementById('pmDialog');
+  if(dlg) dlg.focus({preventScroll: true});
+  pmRender(PM_ITEM);
+  if(ov) ov.scrollTop = top;
+  if(dim) pmAfterRenderFocus(dim, val);
+}
+function pmHandleAction(el){
+  if(!el) return;
+  if(el.getAttribute('data-pm-clear') !== null){
+    pmFltReset();
+    pmRefresh('', '');
+    return;
+  }
+  var dim = el.getAttribute('data-pmf');
+  if(!dim || !(dim in PM_FLT)) return;
+  var val = el.getAttribute('data-pmv');
+  if(dim === 'm'){
+    var mv = +val;
+    PM_FLT.m = (PM_FLT.m === mv) ? 0 : mv;
+  }else{
+    PM_FLT[dim] = (PM_FLT[dim] === val) ? '' : val;
+  }
+  pmRefresh(dim, val);
 }
 
 /* ---------- 弹窗 ---------- */
@@ -5704,6 +6041,8 @@ function pmOpen(item){
   var ov = document.getElementById('pmOverlay');
   if(!ov) return;
   try { if(document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch(e){}
+  PM_ITEM = item;
+  pmFltReset();
   pmRender(item);
   ov.hidden = false;
   document.body.classList.add('pm-open');
@@ -5716,6 +6055,8 @@ function pmClose(){
   if(!ov || ov.hidden) return;
   ov.hidden = true;
   document.body.classList.remove('pm-open');
+  var tip = document.getElementById('tipBox');
+  if(tip) tip.style.display = 'none';
   var inp = document.getElementById('pSearchInput');
   if(inp && !(window.matchMedia && window.matchMedia('(max-width:720px)').matches)){
     try { inp.focus(); } catch(e){}
@@ -5984,6 +6325,22 @@ onDomReady(function(){
   psInit();
   var pmOv = document.getElementById('pmOverlay');
   if(pmOv) pmOv.addEventListener('click', function(e){ if(e.target === pmOv) pmClose(); });
+  var pmBodyEl = document.getElementById('pmBody');
+  if(pmBodyEl){
+    pmBodyEl.addEventListener('click', function(e){
+      var t = e.target;
+      if(!(t && t.closest)) return;
+      var el = t.closest('[data-pm-clear],[data-pmf]');
+      if(el) pmHandleAction(el);
+    });
+    pmBodyEl.addEventListener('keydown', function(e){
+      if(e.key !== 'Enter' && e.key !== ' ') return;
+      var t = e.target;
+      if(!(t && t.closest)) return;
+      var el = t.closest('[data-pmf]');
+      if(el){ e.preventDefault(); pmHandleAction(el); }
+    });
+  }
   document.addEventListener('keydown', function(e){
     if(e.key === 'Escape' && pmOv && !pmOv.hidden) pmClose();
   });
@@ -6172,9 +6529,36 @@ onDomReady(function(){
     b.style.top = top + 'px';
   }
   function hide(){ var b = get(); if(b) b.style.display = 'none'; }
+  /* SVG 图表里原本用原生 <title>（要悬停 1~2 秒才出、样式不可控）：
+     第一次悬停时把 title 文本搬到 data-tip 上并移除 title，之后就和其它 [data-tip] 一样即时显示 */
+  function liftSvgTitle(t){
+    if(!t || !t.closest) return null;
+    var svg = t.closest('svg');
+    if(!svg) return null;
+    var cur = t;
+    while(cur && cur !== svg.parentNode){
+      var kids = cur.children || [];
+      for(var i=0;i<kids.length;i++){
+        var k = kids[i];
+        if(k.tagName && String(k.tagName).toLowerCase() === 'title'){
+          var txt = (k.textContent || '').trim();
+          if(txt){
+            if(cur.setAttribute) cur.setAttribute('data-tip', txt);
+            if(k.parentNode) k.parentNode.removeChild(k);
+            return cur;
+          }
+        }
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  }
   function target(e){
     var t = e.target;
-    return (t && t.closest) ? t.closest('[data-tip]') : null;
+    if(!(t && t.closest)) return null;
+    var el = t.closest('[data-tip]');
+    if(el) return el;
+    return liftSvgTitle(t);
   }
   document.addEventListener('mouseover', function(e){
     var el = target(e);
