@@ -946,6 +946,197 @@
     .kpi-grid,.kpi-grid.year{grid-template-columns:1fr}
   }
 
+  /* ---------- 顶栏产品搜索 + 单品分析弹窗（2026-12-30） ---------- */
+  .psearch{position:relative;flex:0 1 244px;min-width:150px;display:flex;align-items:center;height:34px;
+    padding:0 8px 0 10px;border:1px solid var(--line);border-radius:9px;background:#fff;
+    transition:border-color .15s,box-shadow .15s}
+  .psearch:focus-within{border-color:#BFD3FB;box-shadow:0 0 0 3px rgba(37,99,235,.08)}
+  .ps-ico{flex:0 0 auto;display:inline-flex;color:#7A8698;margin-right:6px}
+  .psearch input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;
+    font-size:13px;color:var(--text);height:100%;padding:0}
+  .psearch input::placeholder{color:#8A93A5}
+  .psearch input::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+  .ps-clear{display:none;flex:0 0 auto;width:20px;height:20px;border:0;border-radius:50%;background:#EEF1F6;
+    color:#66738A;font-size:13px;line-height:1;cursor:pointer;align-items:center;justify-content:center;
+    font-family:inherit;padding:0}
+  .psearch.has-q .ps-clear{display:inline-flex}
+  .ps-clear:hover{background:#E1E6EF;color:#344054}
+  .ps-panel{display:none;position:absolute;left:0;top:calc(100% + 7px);width:min(430px,86vw);max-height:380px;
+    overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px;
+    box-shadow:0 16px 40px rgba(16,24,40,.18);padding:6px;z-index:55;overscroll-behavior:contain}
+  .psearch.on .ps-panel{display:block}
+  .ps-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px 5px;
+    font-size:11.5px;color:var(--muted)}
+  .ps-hd b{color:var(--sub);font-weight:600}
+  .ps-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:none;
+    padding:8px 9px;border-radius:8px;cursor:pointer;font-family:inherit;color:var(--text)}
+  .ps-item:hover,.ps-item.on{background:#F3F7FF}
+  .ps-item.on{box-shadow:inset 0 0 0 1px #C7DAFF}
+  .ps-item:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+  .ps-item .ps-main{flex:1;min-width:0}
+  .ps-item .ps-nm{display:block;font-size:13px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ps-item .ps-nm mark{background:rgba(37,99,235,.14);color:var(--brand);border-radius:3px;padding:0 1px}
+  .ps-item .ps-sub{display:block;font-size:11.5px;color:var(--muted);line-height:1.5;margin-top:1px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ps-item .ps-val{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--sub);
+    font-variant-numeric:tabular-nums;text-align:right;line-height:1.4}
+  .ps-item .ps-val small{display:block;font-size:10.5px;color:var(--muted);font-weight:400}
+  .ps-empty{padding:18px 10px;text-align:center;color:var(--muted);font-size:12.5px;line-height:1.7}
+  .ps-empty b{color:var(--sub)}
+
+  /* 单品分析弹窗 */
+  .pm-overlay{position:fixed;inset:0;z-index:100;background:rgba(15,23,42,.48);
+    display:flex;align-items:flex-start;justify-content:center;padding:30px 20px;overflow-y:auto;
+    overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .pm-overlay[hidden]{display:none}
+  body.pm-open{overflow:hidden}
+  .pm-dialog{position:relative;flex:0 0 auto;width:min(1060px,100%);background:#fff;border-radius:16px;
+    box-shadow:0 24px 80px rgba(15,23,42,.30);outline:none;animation:pmIn .18s ease-out}
+  @keyframes pmIn{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+  .pm-head{position:sticky;top:0;z-index:3;display:flex;align-items:flex-start;gap:12px;
+    padding:18px 20px 14px;background:#fff;border-bottom:1px solid var(--line);border-radius:16px 16px 0 0}
+  .pm-head-main{flex:1;min-width:0}
+  .pm-kicker{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;letter-spacing:.6px;
+    color:var(--brand);background:var(--brand-soft);border-radius:5px;padding:2px 7px;line-height:1.5}
+  .pm-title{margin:7px 0 0;font-size:21px;line-height:1.35;font-weight:650;color:#0F172A;word-break:break-word}
+  .pm-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .pm-chip{display:inline-flex;align-items:center;height:23px;padding:0 9px;border-radius:999px;
+    background:#F3F5F9;color:var(--sub);font-size:11.5px;white-space:nowrap}
+  .pm-x{flex:0 0 auto;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;background:#fff;
+    color:var(--sub);font-size:20px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    font-family:inherit;transition:.15s}
+  .pm-x:hover{background:#FEF2F2;color:#B42318;border-color:#FCA5A5}
+  .pm-x:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+  .pm-body{padding:16px 20px 22px;display:flex;flex-direction:column;gap:14px}
+  .pm-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+  .pm-kpi{border:1px solid var(--line);border-radius:11px;background:#fff;padding:11px 13px 10px;min-width:0}
+  .pm-kpi.k-lead{background:linear-gradient(180deg,#F6FAFF,#fff);border-color:#D5E3FB}
+  .pm-k-lbl{font-size:11.5px;color:var(--muted);line-height:1.4}
+  .pm-k-num{font-size:22px;font-weight:700;line-height:1.25;color:#0F172A;margin-top:3px;
+    font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pm-k-num small{font-size:12px;font-weight:600;color:var(--sub);margin-left:2px}
+  .pm-k-sub{margin-top:5px;font-size:11.5px;color:var(--muted);line-height:1.55;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+  .pm-k-sub b{color:var(--sub);font-weight:600;font-variant-numeric:tabular-nums}
+  .pm-sec{border:1px solid var(--line);border-radius:12px;padding:13px 15px 14px;background:#fff;min-width:0}
+  .pm-sec-hd{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin-bottom:8px}
+  .pm-sec-hd h3{margin:0;font-size:14.5px;font-weight:650;color:#0F172A;display:flex;align-items:center;gap:8px}
+  .pm-sec-hd h3::before{content:"";width:3px;height:14px;border-radius:2px;background:var(--brand);flex:0 0 auto}
+  .pm-note{font-size:11.5px;color:var(--muted)}
+  .pm-sum{border-left:3px solid var(--brand);background:#F8FAFF;border-radius:0 8px 8px 0;padding:8px 11px;
+    font-size:12.5px;line-height:1.65;color:#334155;margin-bottom:10px}
+  .pm-sum b{color:#0F172A;font-weight:600;font-variant-numeric:tabular-nums}
+  .pm-sum b.up{color:var(--up)} .pm-sum b.down{color:var(--down)}
+  .pm-chartbox{overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+  .pm-chartbox svg{display:block;width:100%;min-width:640px;height:auto}
+  .pm-legend{display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:2px 0 6px}
+  .pm-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+  .pm-tblbox{overflow-x:auto;overscroll-behavior-x:contain;border:1px solid var(--line-2);border-radius:9px;margin-top:10px}
+  table.pm-tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px}
+  table.pm-tbl thead th{position:sticky;top:0;z-index:1;background:#F8FAFD;color:var(--sub);font-weight:600;
+    text-align:right;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap;font-size:11.5px}
+  table.pm-tbl thead th:first-child{text-align:left}
+  table.pm-tbl tbody td{padding:6px 10px;border-bottom:1px solid var(--line-2);text-align:right;
+    white-space:nowrap;font-variant-numeric:tabular-nums;max-width:none;overflow:visible}
+  table.pm-tbl tbody tr:last-child td{border-bottom:0}
+  table.pm-tbl tbody td:first-child{text-align:left;font-variant-numeric:normal}
+  table.pm-tbl tbody tr:hover td{background:#F8FAFF}
+  table.pm-tbl tbody tr.pm-tot td{font-weight:650;background:#FAFBFD}
+  .pm-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+  .pm-bars{display:flex;flex-direction:column;gap:2px}
+  .pm-bar{display:grid;grid-template-columns:minmax(48px,72px) minmax(0,1fr) max-content max-content max-content;align-items:center;gap:7px;
+    padding:4px 0;font-size:12px;line-height:1.4;min-width:0}
+  .pm-bar .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+  .pm-bar .tr{height:9px;border-radius:99px;background:#EEF2F8;overflow:hidden;min-width:0}
+  .pm-bar .tr i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#7EA6F5,#2563EB)}
+  .pm-bar b{font-weight:600;color:var(--sub);text-align:right;font-variant-numeric:tabular-nums}
+  .pm-bar em{font-style:normal;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+  .pm-bar .pill{justify-content:center;white-space:nowrap}
+  .pm-bar b,.pm-bar em{white-space:nowrap}
+  .pm-bar.oth .tr i{background:linear-gradient(90deg,#CBD5E1,#94A3B8)}
+  .pm-bar.oth .nm,.pm-bar.oth b{color:var(--muted)}
+  .pm-rgchips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}
+  .pm-rgchip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--sub);
+    background:#F4F6FA;border-radius:7px;padding:3px 8px;white-space:nowrap}
+  .pm-rgchip b{font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+  .pm-cmp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .pm-cmp-card{border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:#FAFBFD;min-width:0}
+  .pm-cmp-card .k{font-size:11.5px;color:var(--muted)}
+  .pm-cmp-card .v{font-size:21px;font-weight:700;line-height:1.3;margin-top:2px;font-variant-numeric:tabular-nums;color:var(--sub)}
+  .pm-cmp-card .v.up{color:var(--up)} .pm-cmp-card .v.down{color:var(--down)}
+  .pm-cmp-card .s{font-size:11.5px;color:var(--muted);line-height:1.6;margin-top:3px}
+  .pm-cmp-card .s b{color:var(--sub);font-weight:600;font-variant-numeric:tabular-nums}
+  .pm-atk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:10px}
+  .pm-atk>div{border:1px solid var(--line-2);border-radius:9px;background:#FBFCFE;padding:8px 10px;min-width:0}
+  .pm-atk .k{font-size:11.5px;color:var(--muted)}
+  .pm-atk .v{font-size:16px;font-weight:700;margin-top:1px;font-variant-numeric:tabular-nums}
+  .pm-atk .v.up{color:var(--up)} .pm-atk .v.down{color:var(--down)}
+  .pm-atk .s{font-size:11px;color:var(--muted);line-height:1.5;margin-top:1px}
+  .pm-atlist{margin:0 0 4px}
+  .pm-atrow{display:grid;grid-template-columns:minmax(70px,110px) minmax(0,1fr) 74px 54px;gap:8px;align-items:center;
+    padding:4px 0;font-size:12px}
+  .pm-atrow .nm{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pm-atrow .bar{position:relative;height:9px;background:#F1F4F9;border-radius:99px;overflow:hidden}
+  .pm-atrow .bar i{position:absolute;top:0;bottom:0;border-radius:99px}
+  .pm-atrow .bar i.pos{background:linear-gradient(90deg,#F6A6A6,#E23D3D);left:50%}
+  .pm-atrow .bar i.neg{background:linear-gradient(90deg,#7ED4B0,#12A150);right:50%}
+  .pm-atrow .bar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#D6DCE7}
+  .pm-atrow b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+  .pm-atrow b.up{color:var(--up)} .pm-atrow b.down{color:var(--down)}
+  .pm-atrow em{font-style:normal;text-align:right;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+  .pm-atrow.more .nm,.pm-atrow.more b{color:var(--muted);font-weight:500}
+  .pm-atrow.pm-at-hd{padding:0 0 1px}
+  .pm-atrow.pm-at-hd .nm,.pm-atrow.pm-at-hd b,.pm-atrow.pm-at-hd em{font-size:11px;font-weight:500;color:var(--muted)}
+  .pm-at-h{font-size:12px;font-weight:600;color:var(--sub);margin:10px 0 3px}
+  .pm-empty{padding:26px 10px;text-align:center;color:var(--muted);font-size:13px}
+  /* 顶栏加入搜索框后，721–1180 宽度下要保护品牌标题不被压扁换行（否则顶栏被撑高、遮住筛选栏） */
+  @media (max-width:1180px){
+    .topbar-in{gap:10px}
+    .brand{flex:0 0 auto}
+    .brand .sub{display:none}
+    .brand h1{white-space:nowrap;font-size:16px}
+    .psearch{flex:0 1 190px;min-width:130px}
+    .meta-line{font-size:11px;line-height:1.45}
+  }
+  @media (max-width:940px){
+    .meta-line{display:none}
+    .psearch{flex:0 1 170px}
+  }
+  @media (max-width:900px){
+    .pm-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .pm-two{grid-template-columns:1fr}
+    .pm-cmp,.pm-atk{grid-template-columns:1fr}
+  }
+  @media (max-width:720px){
+    /* 手机顶栏：搜索收成放大镜按钮，点开整行输入（不挤占标题 / PDF / 更新按钮） */
+    .psearch{flex:0 0 auto;width:32px;height:32px;padding:0;justify-content:center;min-width:0}
+    .psearch .ps-ico{margin:0}
+    .psearch input{display:none}
+    .psearch.has-q .ps-clear{display:none}
+    .psearch.open{position:fixed;left:0;right:0;top:0;z-index:60;width:auto;height:var(--topbar-h,61px);
+      padding:0 12px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:#fff;
+      box-shadow:0 6px 18px rgba(16,24,40,.14)}
+    .psearch.open .ps-ico{display:none}
+    .psearch.open input{display:block;flex:1;font-size:14px;padding-right:26px}
+    .psearch.open .ps-clear{display:inline-flex;position:absolute;right:10px;top:50%;margin-top:-10px}
+    .psearch.open .ps-panel{left:8px;right:8px;top:calc(100% + 6px);width:auto;max-height:60vh}
+    .pm-overlay{padding:0;background:rgba(15,23,42,.5)}
+    .pm-dialog{width:100%;min-height:100vh;border-radius:0;box-shadow:none}
+    .pm-head{padding:14px 14px 12px;border-radius:0}
+    .pm-title{font-size:18px}
+    .pm-body{padding:12px 12px 26px;gap:12px}
+    .pm-kpi{padding:10px 11px 9px}
+    .pm-k-num{font-size:19px}
+    .pm-sec{padding:11px 11px 12px}
+    .pm-bar{grid-template-columns:minmax(44px,62px) minmax(0,1fr) max-content max-content max-content;gap:5px;font-size:11px}
+    .pm-bar .pill{padding:1px 5px;font-size:10px}
+    table.pm-tbl thead th,table.pm-tbl tbody td{padding:5px 6px;font-size:11.5px}
+    .pm-atrow{grid-template-columns:78px minmax(0,1fr) 64px 48px}
+    .pm-chartbox svg{min-width:560px}
+  }
+  @media print{
+    .psearch,.pm-overlay{display:none!important}
+  }
+
   /* 打印 / 导出 PDF：A3 横向（页面最宽 1560px，A4 纵向会被缩到看不清）；
      所有滚动容器全部展开，否则只会印出可视范围内那 11 行 */
   @media print{
@@ -1028,6 +1219,12 @@
         <h1>社区团购销售数据看板</h1>
         <div class="sub">Community Group-buy Sales Dashboard</div>
       </div>
+    </div>
+    <div class="psearch" id="pSearch" role="search" aria-label="产品搜索">
+      <span class="ps-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"/><path d="M10.6 10.6 14 14"/></svg></span>
+      <input id="pSearchInput" type="search" placeholder="搜索产品（品名 / 品类）" aria-label="搜索产品，查看单品分析" autocomplete="off" spellcheck="false">
+      <button class="ps-clear" id="pSearchClear" type="button" aria-label="清除搜索">×</button>
+      <div class="ps-panel" id="pSearchPanel" role="listbox" aria-label="产品候选"></div>
     </div>
     <div class="spacer"></div>
     <div class="secjump" id="secJump">
@@ -1196,6 +1393,14 @@
   </section>
 
   <div class="foot" id="footNote">__FOOT__</div>
+</div>
+
+<!-- 单品分析弹窗（产品搜索结果） -->
+<div class="pm-overlay" id="pmOverlay" hidden>
+  <div class="pm-dialog" id="pmDialog" role="dialog" aria-modal="true" aria-labelledby="pmTitle" tabindex="-1">
+    <div class="pm-head" id="pmHead"></div>
+    <div class="pm-body" id="pmBody"></div>
+  </div>
 </div>
 
 <script>
@@ -4872,6 +5077,711 @@ function exportCSV(){
   setTimeout(function(){ URL.revokeObjectURL(a.href); if(a.parentNode) a.parentNode.removeChild(a); }, 100);
 }
 
+/* =====================================================================
+   产品搜索 + 单品分析弹窗（2026-12-30）
+   - 顶栏搜索框：输入品名/品类关键词 → 下拉候选 → 选中打开弹窗
+   - 弹窗：月度销售、区域/渠道分布、同比环比对比、增长归因
+   - 口径：最新数据年份 1 月至最新月份（当月为截至截止日的实际值），
+     全渠道 · 全国 · 全部责任人，独立于页面筛选（否则页面筛了省份/渠道，
+     区域与渠道分布就没得看）。
+   - 月度为月粒度；同比的「去年同月」用 ROWS_LY（当月按同期日对齐），
+     环比的「上月」在最新月用 pmSource 的按日截断口径，与看板主口径一致。
+   ===================================================================== */
+var PM_LATEST_YM = (function(){
+  var mx = '';
+  for(var i=0;i<YM.length;i++){ if(YM[i] > mx) mx = YM[i]; }
+  return mx;
+})();
+var PM_Y = PM_LATEST_YM.slice(0,4);
+var PM_M = +PM_LATEST_YM.slice(5,7) || 12;
+var PM_PARTIAL = !!(CUT && CUT.ym === PM_LATEST_YM && CUT.day && CUT.daysInMonth && CUT.day < CUT.daysInMonth);
+var PM_CUT_DAY = PM_PARTIAL ? CUT.day : null;
+var PM_INDEX = null;
+
+function pmIndex(){
+  if(PM_INDEX) return PM_INDEX;
+  var map = Object.create(null), i, r, o;
+  for(i=0;i<IT.length;i++) map[IT[i]] = {name:IT[i], ca:'', s:0, v:0};
+  for(i=0;i<ROWS.length;i++){
+    r = ROWS[i];
+    o = map[r.it] || (map[r.it] = {name:r.it, ca:'', s:0, v:0});
+    if(!o.ca && r.ca) o.ca = r.ca;
+    if(r.ym.slice(0,4) !== PM_Y) continue;
+    if(+r.ym.slice(5,7) > PM_M) continue;
+    o.s += r.s; o.v += r.v;
+  }
+  PM_INDEX = Object.keys(map).map(function(k){ return map[k]; });
+  PM_INDEX.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
+  return PM_INDEX;
+}
+
+function pmQuery(q){
+  var list = pmIndex(), qq = String(q||'').trim().toLowerCase();
+  if(!qq) return list.slice(0, 12);
+  var toks = qq.split(/\s+/).filter(function(x){ return x; });
+  var hits = [];
+  for(var i=0;i<list.length;i++){
+    var o = list[i];
+    var hay = (o.name + ' ' + o.ca + ' ' + specBase(o.name)).toLowerCase();
+    var ok = true, pos = -1;
+    for(var j=0;j<toks.length;j++){
+      var p = hay.indexOf(toks[j]);
+      if(p < 0){ ok = false; break; }
+      if(j === 0) pos = p;
+    }
+    if(!ok) continue;
+    hits.push({o:o, rank:(o.name.toLowerCase().indexOf(toks[0]) === 0 ? 0 : pos + 1)});
+  }
+  hits.sort(function(a,b){
+    var az = a.o.s > 0 ? 0 : 1, bz = b.o.s > 0 ? 0 : 1;
+    return (az - bz) || (a.rank - b.rank) || (b.o.s - a.o.s);
+  });
+  return hits.map(function(x){ return x.o; });
+}
+
+function pmHi(text, q){
+  var s = esc(text), qq = String(q||'').trim();
+  if(!qq) return s;
+  var toks = qq.split(/\s+/).filter(Boolean).map(function(x){
+    return x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  });
+  if(!toks.length) return s;
+  try { return s.replace(new RegExp('(' + toks.join('|') + ')', 'ig'), '<mark>$1</mark>'); }
+  catch(e){ return s; }
+}
+
+function pmVol(v){
+  var a = Math.abs(v||0);
+  if(a >= 1e8) return (v/1e8).toFixed(2) + ' 亿件';
+  if(a >= 1e4) return (v/1e4).toFixed(1) + ' 万件';
+  return Math.round(v).toLocaleString('en-US') + ' 件';
+}
+function pmVolNum(v){
+  var a = Math.abs(v||0);
+  if(a >= 1e8) return '<span>' + (v/1e8).toFixed(2) + '</span><small>亿件</small>';
+  if(a >= 1e4) return '<span>' + (v/1e4).toFixed(1) + '</span><small>万件</small>';
+  return '<span>' + Math.round(v).toLocaleString('en-US') + '</span><small>件</small>';
+}
+function pmBigNum(v){
+  var t = fmtWanF(v||0);
+  return '<span>' + t.slice(0, -1) + '</span><small>' + t.slice(-1) + '</small>';
+}
+function pmPillR(rate, cur, base){
+  if(rate === null || rate === undefined){
+    if(cur > 0 && !(base > 0)) return '<span class="pill up">新增</span>';
+    return '<span class="pill na">—</span>';
+  }
+  return pill(rate, true);
+}
+
+/* ---------- 单品数据 ---------- */
+function pmMonthly(item){
+  var pre = PM_Y + '-', lyPre = String(+PM_Y - 1) + '-';
+  var cur = {}, last = {}, i, r, m, o;
+  for(i=0;i<ROWS.length;i++){
+    r = ROWS[i];
+    if(r.it !== item || r.ym.slice(0,5) !== pre) continue;
+    m = +r.ym.slice(5,7);
+    if(m < 1 || m > PM_M) continue;
+    o = cur[m] || (cur[m] = {s:0, v:0});
+    o.s += r.s; o.v += r.v;
+  }
+  for(i=0;i<ROWS_LY.length;i++){
+    r = ROWS_LY[i];
+    if(r.it !== item || r.ym.slice(0,5) !== lyPre) continue;
+    m = +r.ym.slice(5,7);
+    if(m < 1 || m > PM_M) continue;
+    o = last[m] || (last[m] = {s:0, v:0});
+    o.s += r.s; o.v += r.v;
+  }
+  return {cur: cur, last: last};
+}
+
+function pmPrevVal(item, m){
+  var ym = (m === 1) ? (String(+PM_Y - 1) + '-12') : (PM_Y + '-' + pad2(m - 1));
+  var src = ROWS;
+  if(m === PM_M && PM_PARTIAL){
+    try { src = pmSource([m]); } catch(e){ src = ROWS; }
+  }
+  var s = 0, v = 0, hit = false;
+  for(var i=0;i<src.length;i++){
+    var r = src[i];
+    if(r.ym === ym && r.it === item){ s += r.s; v += r.v; hit = true; }
+  }
+  return hit ? {s:s, v:v} : null;
+}
+
+function pmStats(item){
+  var mm = pmMonthly(item), cur = mm.cur, last = mm.last;
+  var months = [], m, curTot = 0, lastTot = 0, curV = 0, lastV = 0;
+  for(m=1; m<=PM_M; m++){
+    var c = cur[m] || {s:0, v:0}, l = last[m] || {s:0, v:0};
+    var pv = pmPrevVal(item, m);
+    months.push({ m:m, s:c.s, v:c.v, last:l.s, lastV:l.v,
+      prev: pv ? pv.s : 0, prevV: pv ? pv.v : 0,
+      yoy: l.s > 0 ? (c.s - l.s)/l.s : null,
+      mom: (pv && pv.s > 0) ? (c.s - pv.s)/pv.s : null,
+      yoyDiff: c.s - l.s, momDiff: pv ? c.s - pv.s : null });
+    curTot += c.s; lastTot += l.s; curV += c.v; lastV += l.v;
+  }
+  return {
+    months: months, curTot: curTot, lastTot: lastTot, curV: curV, lastV: lastV,
+    hasBase: lastTot > 0,
+    yoyTot: lastTot > 0 ? (curTot - lastTot)/lastTot : null,
+    latest: months[PM_M - 1],
+    price: curV > 0 ? curTot/curV : null,
+    priceLast: lastV > 0 ? lastTot/lastV : null
+  };
+}
+
+function pmGroup(item, key, src, pre){
+  var out = {}, i, r, m, k, o;
+  for(i=0;i<src.length;i++){
+    r = src[i];
+    if(r.it !== item || r.ym.slice(0,5) !== pre) continue;
+    m = +r.ym.slice(5,7);
+    if(m < 1 || m > PM_M) continue;
+    k = key === 'rg' ? (PROV_RG[r.pv] || r.rg || '其他') : (r[key] || '未标注');
+    o = out[k] || (out[k] = {s:0, v:0});
+    o.s += r.s; o.v += r.v;
+  }
+  return out;
+}
+
+function pmMerge(curM, lastM){
+  var keys = Object.create(null), k, out = [];
+  for(k in curM) keys[k] = 1;
+  for(k in lastM) keys[k] = 1;
+  for(k in keys){
+    var c = curM[k] || {s:0, v:0}, l = lastM[k] || {s:0, v:0};
+    out.push({name:k, s:c.s, v:c.v, last:l.s, lastV:l.v, diff:c.s - l.s,
+      yoy: l.s > 0 ? (c.s - l.s)/l.s : null});
+  }
+  return out;
+}
+
+function pmDimData(item, key){
+  var cur = pmGroup(item, key, ROWS, PM_Y + '-');
+  var last = pmGroup(item, key, ROWS_LY, String(+PM_Y - 1) + '-');
+  return pmMerge(cur, last);
+}
+
+function pmContribRows(rows, maxN){
+  var pos = [], neg = [], zero = [], i;
+  for(i=0;i<rows.length;i++){
+    if(rows[i].diff > 0.5) pos.push(rows[i]);
+    else if(rows[i].diff < -0.5) neg.push(rows[i]);
+    else zero.push(rows[i]);
+  }
+  pos.sort(function(a,b){ return b.diff - a.diff; });
+  neg.sort(function(a,b){ return a.diff - b.diff; });
+  var shown = [];
+  for(i=0;i<pos.length && i<maxN;i++) shown.push(pos[i]);
+  for(i=0;i<neg.length && i<maxN;i++) shown.push(neg[i]);
+  var rest = pos.slice(maxN).concat(neg.slice(maxN));
+  var restDiff = 0, restS = 0, restLast = 0;
+  for(i=0;i<rest.length;i++){ restDiff += rest[i].diff; restS += rest[i].s; restLast += rest[i].last; }
+  return {shown: shown, restN: rest.length, restDiff: restDiff, restS: restS, restLast: restLast,
+          pos: pos, neg: neg};
+}
+
+function pmAtHead(){
+  return '<div class="pm-atrow pm-at-hd"><span class="nm">名称</span><span></span><b>增减额</b><em>同比</em></div>';
+}
+function pmAtRow(name, diff, yoy, maxAbs, more){
+  var w = Math.min(50, Math.abs(diff) / maxAbs * 50);
+  var pos = diff >= 0;
+  return '<div class="pm-atrow' + (more ? ' more' : '') + '"><span class="nm">' + esc(name) + '</span>'
+    + '<span class="bar"><i class="' + (pos ? 'pos' : 'neg') + '" style="width:' + w.toFixed(1) + '%"></i></span>'
+    + '<b class="' + (pos ? 'up' : 'down') + '">' + fmtWanSignedF(diff) + '</b>'
+    + '<em>' + (yoy === null || yoy === undefined ? '—' : fmtPctSign(yoy)) + '</em></div>';
+}
+function pmAtRowsHtml(c){
+  var maxAbs = 0, i;
+  for(i=0;i<c.shown.length;i++) maxAbs = Math.max(maxAbs, Math.abs(c.shown[i].diff));
+  if(c.restN) maxAbs = Math.max(maxAbs, Math.abs(c.restDiff));
+  if(!(maxAbs > 0)) maxAbs = 1;
+  var h = '';
+  for(i=0;i<c.shown.length;i++) h += pmAtRow(c.shown[i].name, c.shown[i].diff, c.shown[i].yoy, maxAbs, false);
+  if(c.restN) h += pmAtRow('其余 ' + c.restN + ' 个', c.restDiff,
+    c.restLast > 0 ? (c.restS - c.restLast)/c.restLast : null, maxAbs, true);
+  return h;
+}
+
+/* ---------- 图表 ---------- */
+function pmAxis(v, top){
+  v = v || 0;
+  if(v === 0) return '0';
+  if(top >= 1e8) return (v/1e8).toFixed(2) + '亿';
+  if(top >= 2e5) return (v/1e4).toFixed(0) + '万';
+  if(top >= 1e4) return (v/1e4).toFixed(1) + '万';
+  return Math.round(v) + '元';
+}
+function pmAxisShort(v){
+  if(!v) return '';
+  if(v >= 1e8) return (v/1e8).toFixed(1) + '亿';
+  if(v >= 1e4) return (v/1e4).toFixed(1) + '万';
+  return Math.round(v).toString();
+}
+function pmChart(st){
+  var ms = st.months, n = ms.length, i;
+  if(!n) return '';
+  var mx = 0;
+  for(i=0;i<n;i++){ if(ms[i].s > mx) mx = ms[i].s; if(ms[i].last > mx) mx = ms[i].last; }
+  if(!(mx > 0)) return '<div class="pm-empty">该产品在 ' + PM_Y + ' 年暂无销售记录</div>';
+  function niceTop(v){
+    var e = Math.pow(10, Math.floor(Math.log(v)/Math.LN10));
+    var f = v / e;
+    var nf = f <= 1 ? 1 : f <= 1.5 ? 1.5 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 3 ? 3
+           : f <= 4 ? 4 : f <= 5 ? 5 : f <= 6 ? 6 : f <= 8 ? 8 : 10;
+    return nf * e;
+  }
+  var top = niceTop(mx * 1.14);
+  var W = 720, H = 240, L = 47, R = 14, T = 26, B = 38;
+  var iw = W - L - R, ih = H - T - B;
+  var step = iw / n, bw = Math.min(15, step * 0.27), gap = 3;
+  var o = '';
+  for(i=0;i<=4;i++){
+    var gy = T + ih - ih * i / 4;
+    o += '<line x1="' + L + '" y1="' + gy.toFixed(1) + '" x2="' + (W - R) + '" y2="' + gy.toFixed(1) + '" stroke="' + (i === 0 ? '#D9E0EC' : '#EEF2F8') + '" stroke-width="1"/>';
+    o += '<text x="' + (L - 7) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="#94A3B8">' + pmAxis(top * i / 4, top) + '</text>';
+  }
+  for(i=0;i<n;i++){
+    var m = ms[i];
+    var cx = L + step * i + step / 2;
+    var hC = m.s > 0 ? Math.max(1.5, m.s / top * ih) : 0;
+    var hL = m.last > 0 ? Math.max(1.5, m.last / top * ih) : 0;
+    var tip = m.m + ' 月 · ' + PM_Y + ' 年 ' + fmtWanF(m.s) + ' / ' + (+PM_Y - 1) + ' 年 ' + fmtWanF(m.last)
+      + (m.yoy !== null ? ' / 同比 ' + fmtPctSign(m.yoy) : '');
+    o += '<g><title>' + esc(tip) + '</title>';
+    if(hL > 0) o += '<rect x="' + (cx - bw - gap/2).toFixed(1) + '" y="' + (T + ih - hL).toFixed(1)
+      + '" width="' + bw.toFixed(1) + '" height="' + hL.toFixed(1) + '" rx="2.5" fill="#CBD5E1"/>';
+    if(hC > 0) o += '<rect x="' + (cx + gap/2).toFixed(1) + '" y="' + (T + ih - hC).toFixed(1)
+      + '" width="' + bw.toFixed(1) + '" height="' + hC.toFixed(1) + '" rx="2.5" fill="'
+      + (i === n - 1 ? '#1D4ED8' : '#2563EB') + '"/>';
+    o += '</g>';
+    if(m.s > 0){
+      o += '<text x="' + (cx + gap/2 + bw/2).toFixed(1) + '" y="' + (T + ih - hC - 4).toFixed(1)
+        + '" text-anchor="middle" font-size="9.5" fill="#2563EB">' + pmAxisShort(m.s) + '</text>';
+    }
+    o += '<text x="' + cx.toFixed(1) + '" y="' + (T + ih + 14) + '" text-anchor="middle" font-size="10.5" fill="#5B6675">' + m.m + '月</text>';
+    if(m.yoy !== null){
+      var cl = m.yoy > 0 ? '#E23D3D' : (m.yoy < 0 ? '#12A150' : '#94A3B8');
+      o += '<text x="' + cx.toFixed(1) + '" y="' + (T + ih + 28) + '" text-anchor="middle" font-size="9.5" fill="' + cl + '">'
+        + (m.yoy > 0 ? '+' : '') + Math.round(m.yoy * 100) + '%</text>';
+    }
+  }
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="'
+    + esc(PM_Y + ' 年 1 至 ' + PM_M + ' 月销售额与 ' + (+PM_Y - 1) + ' 年同月对比') + '" xmlns="http://www.w3.org/2000/svg">' + o + '</svg>';
+}
+
+function pmMonthTable(st){
+  var h = '', i, ms = st.months;
+  for(i=0;i<ms.length;i++){
+    var r = ms[i];
+    h += '<tr><td>' + r.m + ' 月</td><td>' + fmtWanF(r.s) + '</td><td>' + pmVol(r.v) + '</td><td>'
+      + (r.v > 0 ? (r.s/r.v).toFixed(2) : '—') + '</td><td>' + pmPillR(r.yoy, r.s, r.last)
+      + '</td><td>' + pmPillR(r.mom, r.s, r.prev) + '</td></tr>';
+  }
+  h += '<tr class="pm-tot"><td>合计（1–' + PM_M + ' 月）</td><td>' + fmtWanF(st.curTot) + '</td><td>'
+    + pmVol(st.curV) + '</td><td>' + (st.curV > 0 ? (st.curTot/st.curV).toFixed(2) : '—')
+    + '</td><td>' + pmPillR(st.yoyTot, st.curTot, st.lastTot) + '</td><td>—</td></tr>';
+  return h;
+}
+
+/* ---------- 区域 / 渠道 / 归因 区块 ---------- */
+function pmBarsHtml(rows, total, opt){
+  opt = opt || {};
+  var maxN = opt.maxN || 10;
+  if(!rows.length || !(total > 0)) return '<div class="pm-empty">该产品在 ' + PM_Y + ' 年暂无销售记录</div>';
+  var shown = rows.slice(0, maxN);
+  var maxS = shown[0].s || 1;
+  var h = '';
+  function rowHtml(r, isOther){
+    var w = Math.max(2, r.s / maxS * 100);
+    return '<div class="pm-bar' + (isOther ? ' oth' : '') + '"><span class="nm">' + esc(r.name) + '</span>'
+      + '<span class="tr"><i style="width:' + w.toFixed(1) + '%"></i></span>'
+      + '<b>' + fmtWanF(r.s) + '</b><em>' + (r.s/total*100).toFixed(1) + '%</em>'
+      + pmPillR(r.yoy, r.s, r.last) + '</div>';
+  }
+  for(var i=0;i<shown.length;i++) h += rowHtml(shown[i], false);
+  if(rows.length > maxN){
+    var rs = 0, rl = 0;
+    for(i=maxN;i<rows.length;i++){ rs += rows[i].s; rl += rows[i].last; }
+    h += rowHtml({name:'其余 ' + (rows.length - maxN) + ' 个', s: rs, last: rl,
+      yoy: rl > 0 ? (rs - rl)/rl : null}, true);
+  }
+  return h;
+}
+
+function pmRgChips(rgRows, total){
+  rgRows.sort(function(a,b){ return b.s - a.s; });
+  var h = '<div class="pm-rgchips">';
+  for(var i=0;i<rgRows.length;i++){
+    if(!(rgRows[i].s > 0)) continue;
+    h += '<span class="pm-rgchip">' + esc(rgRows[i].name) + ' <b>' + fmtWanF(rgRows[i].s) + '</b> · '
+      + (rgRows[i].s/total*100).toFixed(1) + '%</span>';
+  }
+  return h + '</div>';
+}
+
+function pmTopName(rows, dir){
+  var best = null;
+  for(var i=0;i<rows.length;i++){
+    var d = rows[i].diff;
+    if(dir > 0 ? d > 0 : d < 0){
+      if(!best || (dir > 0 ? d > best.diff : d < best.diff)) best = rows[i];
+    }
+  }
+  return best;
+}
+
+function pmSummaryMonthly(st){
+  var best = null, worst = null, i, ms = st.months;
+  for(i=0;i<ms.length;i++){
+    if(!(ms[i].s > 0)) continue;
+    if(!best || ms[i].s > best.s) best = ms[i];
+    if(!worst || ms[i].s < worst.s) worst = ms[i];
+  }
+  var h = PM_Y + ' 年 1–' + PM_M + ' 月累计 <b>' + fmtWanF(st.curTot) + '</b>';
+  h += '（同比 <b class="' + dirCls(st.yoyTot) + '">' + fmtPctSign(st.yoyTot) + '</b>）；';
+  h += PM_M + ' 月 <b>' + fmtWanF(st.latest.s) + '</b>，同比 <b class="' + dirCls(st.latest.yoy) + '">'
+    + fmtPctSign(st.latest.yoy) + '</b>、环比 <b class="' + dirCls(st.latest.mom) + '">' + fmtPctSign(st.latest.mom) + '</b>。';
+  if(best && worst && ms.length > 1){
+    h += '最高 ' + best.m + ' 月（' + fmtWanF(best.s) + '），最低 ' + worst.m + ' 月（' + fmtWanF(worst.s) + '）。';
+  }
+  if(PM_PARTIAL) h += PM_M + ' 月为 1–' + PM_CUT_DAY + ' 日实际值（未含全月）。';
+  return h;
+}
+
+function pmSummaryRegion(provRows, total){
+  var pos = provRows.filter(function(r){ return r.s > 0; });
+  if(!pos.length) return '';
+  var top3 = pos.slice(0, 3), top3S = 0;
+  for(var i=0;i<top3.length;i++) top3S += top3[i].s;
+  var h = '全国 <b>' + pos.length + '</b> 个省份有销售，TOP' + top3.length + '（'
+    + top3.map(function(r){ return esc(r.name); }).join('、') + '）合计占 <b>' + (top3S/total*100).toFixed(1) + '%</b>。';
+  var bp = pmTopName(provRows, 1), bn = pmTopName(provRows, -1);
+  if(bp) h += '<b>' + esc(bp.name) + '</b>同比增量最大（<b class="up">' + fmtWanSignedF(bp.diff) + '</b>）';
+  if(bn) h += (bp ? '；' : '') + '<b>' + esc(bn.name) + '</b>降幅最大（<b class="down">' + fmtWanSignedF(bn.diff) + '</b>）';
+  return h + '。';
+}
+
+function pmSummaryChannel(chRows, total){
+  var pos = chRows.filter(function(r){ return r.s > 0; });
+  if(!pos.length) return '';
+  var top = pos[0];
+  var h = '渠道以 <b>' + esc(top.name) + '</b> 为主（<b>' + fmtWanF(top.s) + '</b>，占 '
+    + (top.s/total*100).toFixed(1) + '%，同比 <b class="' + dirCls(top.yoy) + '">' + fmtPctSign(top.yoy) + '</b>）';
+  var bp = pmTopName(chRows, 1), bn = pmTopName(chRows, -1);
+  if(bp) h += '；<b>' + esc(bp.name) + '</b> 增量最大（<b class="up">' + fmtWanSignedF(bp.diff) + '</b>）';
+  if(bn) h += '，<b>' + esc(bn.name) + '</b>降幅最大（<b class="down">' + fmtWanSignedF(bn.diff) + '</b>）';
+  return h + '。';
+}
+
+function pmSummaryAttr(st, provRows, chRows, vp){
+  var net = st.curTot - st.lastTot;
+  var h = '', i;
+  if(!st.hasBase){
+    h = '去年同期无销售，' + PM_Y + ' 年 1–' + PM_M + ' 月新增销售额 <b>' + fmtWanF(st.curTot) + '</b>。';
+    var p0 = provRows.slice().sort(function(a,b){ return b.s - a.s; })[0];
+    var c0 = chRows.slice().sort(function(a,b){ return b.s - a.s; })[0];
+    if(p0 && p0.s > 0) h += '省份端 <b>' + esc(p0.name) + '</b> 贡献最大（<b>' + fmtWanF(p0.s) + '</b>）；';
+    if(c0 && c0.s > 0) h += '渠道端 <b>' + esc(c0.name) + '</b> 贡献最大（<b>' + fmtWanF(c0.s) + '</b>）。';
+    return h;
+  }
+  h += '年内累计同比 <b class="' + dirCls(st.yoyTot) + '">' + fmtPctSign(st.yoyTot) + '</b>（<b class="'
+    + dirCls(net) + '">' + fmtWanSignedF(net) + '</b>）。';
+  var provPos = provRows.filter(function(r){ return r.diff > 0.5; }).sort(function(a,b){ return b.diff - a.diff; });
+  var provNeg = provRows.filter(function(r){ return r.diff < -0.5; }).sort(function(a,b){ return a.diff - b.diff; });
+  function nmP(r, cls){ return '<b>' + esc(r.name) + '</b>（<b class="' + cls + '">' + fmtWanSignedF(r.diff) + '</b>）'; }
+  if(provPos.length){
+    h += '省份端主要靠 ' + provPos.slice(0, 2).map(function(r){ return nmP(r, 'up'); }).join('、') + '拉动';
+    if(provNeg.length) h += '，' + nmP(provNeg[0], 'down') + '拖累';
+  } else if(provNeg.length){
+    h += '省份端主要受 ' + provNeg.slice(0, 2).map(function(r){ return nmP(r, 'down'); }).join('、') + '拖累';
+  } else {
+    h += '省份端各区域同比基本持平';
+  }
+  h += '；';
+  var chPos = chRows.filter(function(r){ return r.diff > 0.5; }).sort(function(a,b){ return b.diff - a.diff; });
+  var chNeg = chRows.filter(function(r){ return r.diff < -0.5; }).sort(function(a,b){ return a.diff - b.diff; });
+  if(chPos.length){
+    h += '渠道端' + nmP(chPos[0], 'up') + '贡献最大';
+    if(chNeg.length) h += '，' + nmP(chNeg[0], 'down') + '拖累最大';
+  } else if(chNeg.length){
+    h += '渠道端' + nmP(chNeg[0], 'down') + '降幅最大';
+  } else {
+    h += '渠道端各渠道同比基本持平';
+  }
+  if(vp){
+    var verdict = (vp.vol > 0 && vp.price < 0) ? '增长由销量驱动，均价回落'
+      : (vp.vol > 0 && vp.price > 0) ? '量价齐升'
+      : (vp.vol < 0 && vp.price > 0) ? '销售额靠均价提升' : '量价齐跌';
+    h += '；量价拆解：销量 <b class="' + dirCls(vp.dQ) + '">' + fmtPctSign(vp.dQ) + '</b>、均价 <b class="'
+      + dirCls(vp.dP) + '">' + fmtPctSign(vp.dP) + '</b>，' + verdict;
+  }
+  return h + '。';
+}
+
+function pmBuild(item){
+  var idx = pmIndex(), meta = null, i;
+  for(i=0;i<idx.length;i++){ if(idx[i].name === item){ meta = idx[i]; break; } }
+  if(!meta) meta = {name:item, ca:'', s:0, v:0};
+  var st = pmStats(item);
+  var provRows = pmDimData(item, 'pv');
+  provRows.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
+  var chRows = pmDimData(item, 'ch');
+  chRows.sort(function(a,b){ return (b.s - a.s) || (a.name < b.name ? -1 : 1); });
+  var rgRows = pmDimData(item, 'rg');
+  var vp = null;
+  if(st.curV > 0 && st.lastV > 0 && st.curTot > 0 && st.lastTot > 0){
+    var p = st.curTot / st.curV, p0 = st.lastTot / st.lastV;
+    vp = {vol: (st.curV - st.lastV) * p0, price: st.curV * (p - p0), diff: st.curTot - st.lastTot,
+          dQ: (st.curV - st.lastV)/st.lastV, dP: (p - p0)/p0, p: p, p0: p0};
+  }
+
+  /* 头部 */
+  var head = '<div class="pm-head-main">'
+    + '<div class="pm-kicker">单品分析</div>'
+    + '<h2 class="pm-title" id="pmTitle">' + esc(meta.name) + '</h2>'
+    + '<div class="pm-chips">'
+    + (meta.ca ? '<span class="pm-chip">品类：' + esc(meta.ca) + '</span>' : '')
+    + '<span class="pm-chip">' + PM_Y + ' 年 1–' + PM_M + ' 月' + (PM_PARTIAL ? '（截至 ' + PM_CUT_DAY + ' 日）' : '') + '</span>'
+    + '<span class="pm-chip">全渠道 · 全国</span>'
+    + '</div></div>'
+    + '<button type="button" class="pm-x" id="pmCloseBtn" aria-label="关闭单品分析">×</button>';
+
+  /* KPI */
+  var vYoy = st.lastV > 0 ? (st.curV - st.lastV)/st.lastV : null;
+  var pYoy = (st.price !== null && st.priceLast > 0) ? (st.price - st.priceLast)/st.priceLast : null;
+  var kpis = '<div class="pm-kpis">'
+    + '<div class="pm-kpi k-lead"><div class="pm-k-lbl">年内累计销售额（1–' + PM_M + ' 月）</div>'
+    + '<div class="pm-k-num">' + pmBigNum(st.curTot) + '</div>'
+    + '<div class="pm-k-sub">去年同期 <b>' + fmtWanF(st.lastTot) + '</b> ' + pmPillR(st.yoyTot, st.curTot, st.lastTot) + '</div></div>'
+    + '<div class="pm-kpi"><div class="pm-k-lbl">当月销售额' + (PM_PARTIAL ? '（' + PM_M + ' 月，截至 ' + PM_CUT_DAY + ' 日）' : '（' + PM_M + ' 月）') + '</div>'
+    + '<div class="pm-k-num">' + pmBigNum(st.latest.s) + '</div>'
+    + '<div class="pm-k-sub">同比 ' + pmPillR(st.latest.yoy, st.latest.s, st.latest.last)
+    + ' 环比 ' + pmPillR(st.latest.mom, st.latest.s, st.latest.prev) + '</div></div>'
+    + '<div class="pm-kpi"><div class="pm-k-lbl">累计销量</div>'
+    + '<div class="pm-k-num">' + pmVolNum(st.curV) + '</div>'
+    + '<div class="pm-k-sub">去年同期 <b>' + pmVol(st.lastV) + '</b> ' + pmPillR(vYoy, st.curV, st.lastV) + '</div></div>'
+    + '<div class="pm-kpi"><div class="pm-k-lbl">累计均价</div>'
+    + '<div class="pm-k-num">' + (st.price !== null ? '<span>' + st.price.toFixed(2) + '</span><small>元/件</small>' : '—') + '</div>'
+    + '<div class="pm-k-sub">去年同期 <b>' + (st.priceLast !== null ? st.priceLast.toFixed(2) + ' 元' : '—') + '</b> ' + pill(pYoy, true) + '</div></div>'
+    + '</div>';
+
+  /* 月度销售 */
+  var secMonth = '<div class="pm-sec">'
+    + '<div class="pm-sec-hd"><h3>月度销售走势</h3><span class="pm-note">' + PM_Y + ' 年 1–' + PM_M + ' 月 · 柱下 % 为同比</span></div>'
+    + '<div class="pm-sum">' + pmSummaryMonthly(st) + '</div>'
+    + '<div class="pm-legend"><span><i style="background:#2563EB"></i>' + PM_Y + ' 年</span>'
+    + '<span><i style="background:#CBD5E1"></i>' + (+PM_Y - 1) + ' 年同月</span>'
+    + '<span>环比：最新月对比上月同期（按日对齐），此前各月对比完整上月</span></div>'
+    + '<div class="pm-chartbox">' + pmChart(st) + '</div>'
+    + '<div class="pm-tblbox"><table class="pm-tbl"><thead><tr><th>月份</th><th>销售额</th><th>销量</th>'
+    + '<th>均价（元/件）</th><th>同比</th><th>环比</th></tr></thead><tbody>' + pmMonthTable(st) + '</tbody></table></div>'
+    + '</div>';
+
+  /* 同比环比对比 */
+  var lat = st.latest;
+  var alignNote = PM_PARTIAL ? '（按同期 1–' + PM_CUT_DAY + ' 日对齐）' : '';
+  var cmp = '<div class="pm-sec">'
+    + '<div class="pm-sec-hd"><h3>同比环比对比</h3><span class="pm-note">' + (PM_PARTIAL ? '当月为 1–' + PM_CUT_DAY + ' 日实际值，对比期按同期日对齐' : '按月对比') + '</span></div>'
+    + '<div class="pm-cmp">'
+    + '<div class="pm-cmp-card"><div class="k">' + PM_M + ' 月同比（vs ' + (+PM_Y - 1) + ' 年 ' + PM_M + ' 月）</div>'
+    + '<div class="v ' + dirCls(lat.yoy) + '">' + (lat.yoy === null ? (lat.s > 0 ? '新增' : '—') : fmtPctSign(lat.yoy)) + '</div>'
+    + '<div class="s">本期 <b>' + fmtWanF(lat.s) + '</b>，去年同期 <b>' + fmtWanF(lat.last) + '</b>' + alignNote + '</div></div>'
+    + '<div class="pm-cmp-card"><div class="k">' + PM_M + ' 月环比（vs ' + (PM_M === 1 ? '去年 12 月' : (PM_M - 1) + ' 月') + '）</div>'
+    + '<div class="v ' + dirCls(lat.mom) + '">' + (lat.mom === null ? '—' : fmtPctSign(lat.mom)) + '</div>'
+    + '<div class="s">本期 <b>' + fmtWanF(lat.s) + '</b>，上月同期 <b>' + fmtWanF(lat.prev) + '</b>' + (PM_PARTIAL ? '（按 1–' + PM_CUT_DAY + ' 日截断）' : '') + '</div></div>'
+    + '<div class="pm-cmp-card"><div class="k">年内累计同比（1–' + PM_M + ' 月）</div>'
+    + '<div class="v ' + dirCls(st.yoyTot) + '">' + (st.yoyTot === null ? (st.curTot > 0 ? '新增' : '—') : fmtPctSign(st.yoyTot)) + '</div>'
+    + '<div class="s">累计 <b>' + fmtWanF(st.curTot) + '</b>，去年同期 <b>' + fmtWanF(st.lastTot) + '</b>，增减 <b>' + fmtWanSignedF(st.curTot - st.lastTot) + '</b></div></div>'
+    + '</div></div>';
+
+  /* 区域 / 渠道 */
+  var provC = pmContribRows(provRows, 4);
+  var chC = pmContribRows(chRows, 4);
+  var secProv = '<div class="pm-sec">'
+    + '<div class="pm-sec-hd"><h3>区域销售情况</h3><span class="pm-note">按省份 · 全年累计</span></div>'
+    + (provRows.length ? '<div class="pm-sum">' + pmSummaryRegion(provRows, st.curTot) + '</div>' : '')
+    + (rgRows.length ? pmRgChips(rgRows, st.curTot) : '')
+    + '<div class="pm-bars">' + pmBarsHtml(provRows, st.curTot, {maxN: 10}) + '</div>'
+    + '<div class="pm-note" style="margin-top:6px">占比＝该省销售额 / 本品全国销售额；同比＝对比去年同期（同期日对齐）</div>'
+    + '</div>';
+  var secCh = '<div class="pm-sec">'
+    + '<div class="pm-sec-hd"><h3>渠道销售情况</h3><span class="pm-note">全渠道 · 全年累计</span></div>'
+    + (chRows.length ? '<div class="pm-sum">' + pmSummaryChannel(chRows, st.curTot) + '</div>' : '')
+    + '<div class="pm-bars">' + pmBarsHtml(chRows, st.curTot, {maxN: 10}) + '</div>'
+    + '<div class="pm-note" style="margin-top:6px">渠道名与看板一致（如多多买菜、兴盛优选、小象超市等）</div>'
+    + '</div>';
+
+  /* 增长归因 */
+  var atkHtml = '';
+  if(vp){
+    atkHtml = '<div class="pm-atk">'
+      + '<div><div class="k">量效应（销量变化）</div><div class="v ' + dirCls(vp.vol) + '">' + fmtWanSignedF(vp.vol) + '</div>'
+      + '<div class="s">销量 ' + pmVol(st.curV) + '（<b class="' + dirCls(vp.dQ) + '">' + fmtPctSign(vp.dQ) + '</b>）</div></div>'
+      + '<div><div class="k">价效应（均价变化）</div><div class="v ' + dirCls(vp.price) + '">' + fmtWanSignedF(vp.price) + '</div>'
+      + '<div class="s">均价 ' + vp.p.toFixed(2) + ' 元/件（<b class="' + dirCls(vp.dP) + '">' + fmtPctSign(vp.dP) + '</b>）</div></div>'
+      + '<div><div class="k">合计同比增减</div><div class="v ' + dirCls(vp.diff) + '">' + fmtWanSignedF(vp.diff) + '</div>'
+      + '<div class="s">销售额 ' + fmtWanF(st.curTot) + '（<b class="' + dirCls(st.yoyTot) + '">' + fmtPctSign(st.yoyTot) + '</b>）</div></div>'
+      + '</div>';
+  } else if(st.curTot > 0) {
+    atkHtml = '<div class="pm-note" style="margin-bottom:8px">去年同期无销量可比，量价拆解不适用（' + PM_Y + ' 年新增销售）。</div>';
+  }
+  var secAttr = '<div class="pm-sec">'
+    + '<div class="pm-sec-hd"><h3>增长归因</h3><span class="pm-note">年内累计同比 · 省份 / 渠道 / 量价</span></div>'
+    + '<div class="pm-sum">' + pmSummaryAttr(st, provRows, chRows, vp) + '</div>'
+    + atkHtml
+    + '<div class="pm-at-h">省份贡献（同比增减额，按省份）</div>'
+    + (provC.shown.length || provC.restN ? pmAtHead() + '<div class="pm-atlist">' + pmAtRowsHtml(provC) + '</div>' : '<div class="pm-empty">无同比增减</div>')
+    + '<div class="pm-at-h">渠道贡献（同比增减额，按渠道）</div>'
+    + (chC.shown.length || chC.restN ? pmAtHead() + '<div class="pm-atlist">' + pmAtRowsHtml(chC) + '</div>' : '<div class="pm-empty">无同比增减</div>')
+    + '</div>';
+
+  return {head: head, body: kpis + secMonth + cmp + '<div class="pm-two">' + secProv + secCh + '</div>' + secAttr};
+}
+
+/* ---------- 弹窗 ---------- */
+function pmRender(item){
+  var head = document.getElementById('pmHead');
+  var body = document.getElementById('pmBody');
+  if(!head || !body) return;
+  var r = pmBuild(item);
+  head.innerHTML = r.head;
+  body.innerHTML = r.body;
+  var cb = document.getElementById('pmCloseBtn');
+  if(cb) cb.addEventListener('click', pmClose);
+}
+function pmOpen(item){
+  var ov = document.getElementById('pmOverlay');
+  if(!ov) return;
+  try { if(document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch(e){}
+  pmRender(item);
+  ov.hidden = false;
+  document.body.classList.add('pm-open');
+  var dlg = document.getElementById('pmDialog');
+  if(dlg){ try { dlg.focus({preventScroll:true}); } catch(e){ try { dlg.focus(); } catch(e2){} } }
+  ov.scrollTop = 0;
+}
+function pmClose(){
+  var ov = document.getElementById('pmOverlay');
+  if(!ov || ov.hidden) return;
+  ov.hidden = true;
+  document.body.classList.remove('pm-open');
+  var inp = document.getElementById('pSearchInput');
+  if(inp && !(window.matchMedia && window.matchMedia('(max-width:720px)').matches)){
+    try { inp.focus(); } catch(e){}
+  }
+}
+
+/* ---------- 顶栏搜索 ---------- */
+var PS_STATE = {items: [], idx: -1};
+function psMark(){
+  var panel = document.getElementById('pSearchPanel');
+  if(!panel) return;
+  var items = panel.querySelectorAll('.ps-item');
+  for(var i=0;i<items.length;i++){
+    var on = (i === PS_STATE.idx);
+    items[i].classList.toggle('on', on);
+    items[i].setAttribute('aria-selected', on ? 'true' : 'false');
+    if(on && items[i].scrollIntoView) try { items[i].scrollIntoView({block:'nearest'}); } catch(e){}
+  }
+}
+function psRender(q){
+  var panel = document.getElementById('pSearchPanel');
+  if(!panel) return;
+  var res = pmQuery(q);
+  PS_STATE.items = res.slice(0, 12);
+  PS_STATE.idx = -1;
+  if(!res.length){
+    panel.innerHTML = '<div class="ps-empty">没有找到与「<b>' + esc(q) + '</b>」匹配的产品<br>换个关键词试试，如「香菇酱」「葱油」「牛肉酱」</div>';
+    return;
+  }
+  var h = '<div class="ps-hd"><span>' + (String(q||'').trim()
+      ? '匹配 <b>' + res.length + '</b> 个产品' : PM_Y + ' 年累计销售额 TOP ' + PS_STATE.items.length)
+    + '</span><span>点选查看单品分析</span></div>';
+  for(var i=0;i<PS_STATE.items.length;i++){
+    var o = PS_STATE.items[i];
+    h += '<button type="button" class="ps-item" role="option" data-it="' + esc(o.name) + '" data-i="' + i + '" aria-selected="false">'
+      + '<span class="ps-main"><span class="ps-nm">' + pmHi(o.name, q) + '</span>'
+      + '<span class="ps-sub">' + esc(o.ca || '未分类') + '</span></span>'
+      + '<span class="ps-val">' + (o.s > 0 ? fmtWanF(o.s) : '—')
+      + '<small>' + (o.s > 0 ? '年内累计' : '本年无销售') + '</small></span>'
+      + '</button>';
+  }
+  panel.innerHTML = h;
+}
+function psOpen(item){
+  var box = document.getElementById('pSearch');
+  if(box){ box.classList.remove('on'); box.classList.remove('open'); }
+  pmOpen(item);
+}
+function psInit(){
+  var box = document.getElementById('pSearch');
+  var inp = document.getElementById('pSearchInput');
+  var clr = document.getElementById('pSearchClear');
+  var panel = document.getElementById('pSearchPanel');
+  if(!box || !inp || !panel) return;
+  function isMobile(){ return !!(window.matchMedia && window.matchMedia('(max-width:720px)').matches); }
+  function syncClear(){ box.classList.toggle('has-q', inp.value.length > 0); }
+  function openPanel(){ box.classList.add('on'); }
+  function closePanel(){ box.classList.remove('on'); }
+  inp.addEventListener('input', function(){ syncClear(); psRender(inp.value); openPanel(); });
+  inp.addEventListener('focus', function(){
+    if(isMobile()) box.classList.add('open');
+    psRender(inp.value);
+    openPanel();
+  });
+  inp.addEventListener('keydown', function(e){
+    var n = PS_STATE.items.length;
+    if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      if(!n) return;
+      e.preventDefault();
+      if(!box.classList.contains('on')){ psRender(inp.value); openPanel(); n = PS_STATE.items.length; }
+      if(!n) return;
+      PS_STATE.idx = (PS_STATE.idx + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+      psMark();
+    } else if(e.key === 'Enter'){
+      e.preventDefault();
+      if(!box.classList.contains('on')){ psRender(inp.value); openPanel(); }
+      var it = (PS_STATE.idx >= 0 ? PS_STATE.items[PS_STATE.idx] : PS_STATE.items[0]);
+      if(it) psOpen(it.name);
+    } else if(e.key === 'Escape'){
+      e.preventDefault();
+      if(box.classList.contains('on')) closePanel();
+      else if(box.classList.contains('open')) box.classList.remove('open');
+      else inp.blur();
+    }
+  });
+  if(clr) clr.addEventListener('click', function(e){
+    e.stopPropagation();
+    inp.value = ''; syncClear(); psRender(''); inp.focus();
+    if(isMobile()) box.classList.add('open');
+  });
+  panel.addEventListener('click', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('.ps-item') : null;
+    if(!b) return;
+    psOpen(b.getAttribute('data-it'));
+  });
+  panel.addEventListener('mousemove', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('.ps-item') : null;
+    if(!b) return;
+    var i = +b.getAttribute('data-i');
+    if(i !== PS_STATE.idx){ PS_STATE.idx = i; psMark(); }
+  });
+  document.addEventListener('click', function(e){
+    if(box.contains(e.target)) return;
+    closePanel();
+    if(box.classList.contains('open')) box.classList.remove('open');
+  }, true);
+  inp.setAttribute('placeholder', '搜索产品（品名 / 品类）');
+  psRender('');
+  syncClear();
+}
+
 /* 本段代码是在页面底部拿到云端数据后才注入执行的（fetch 是异步的），
    此时 DOMContentLoaded 早已触发完毕，若直接 addEventListener 监听它，回调永远不会执行，
    表现为「所有筛选器点了都没反应」。因此按 readyState 判断：还在解析才等事件，否则立即初始化。 */
@@ -5025,6 +5935,13 @@ onDomReady(function(){
     location.href = location.pathname + (rest ? '?' + rest : '') + (location.hash || '');
   });
   renderAll();
+  /* 产品搜索 + 单品分析弹窗 */
+  psInit();
+  var pmOv = document.getElementById('pmOverlay');
+  if(pmOv) pmOv.addEventListener('click', function(e){ if(e.target === pmOv) pmClose(); });
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape' && pmOv && !pmOv.hidden) pmClose();
+  });
   var exBtn = document.getElementById('btnExport');
   if(exBtn){ exBtn.addEventListener('click', exportCSV); }
   syncTopbarH();
