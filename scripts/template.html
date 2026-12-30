@@ -6121,6 +6121,22 @@ function psInit(){
     psRender(inp.value);
     openPanel();
   });
+  /* 手机端顶栏搜索收成 32px 放大镜，输入框是 display:none——点它不会触发 focus，
+     必须有 click 先把 .open 加上（展开成整行输入框）再聚焦，否则点了没有任何反应 */
+  box.addEventListener('click', function(e){
+    if(e.target && e.target.closest && e.target.closest('.ps-item')) return;
+    if(e.target === clr) return;
+    if(!isMobile()) return;
+    if(box.classList.contains('open')) return;
+    e.preventDefault();
+    box.classList.add('open');
+    syncClear();
+    psRender(inp.value);
+    openPanel();
+    /* 同步聚焦：iOS 只允许在点击手势内拉起键盘，放进 setTimeout 会只展开输入框、不弹键盘 */
+    try{ inp.focus(); }catch(err){}
+    setTimeout(function(){ try{ if(document.activeElement !== inp) inp.focus(); }catch(err){} }, 0);
+  });
   inp.addEventListener('keydown', function(e){
     var n = PS_STATE.items.length;
     if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
