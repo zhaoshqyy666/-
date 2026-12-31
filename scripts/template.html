@@ -7029,22 +7029,48 @@ onDomReady(function(){
           var msg = (st && st.summary) ? String(st.summary) : '';
           if(run.conclusion === 'success'){
             /* 成功不等于一定有新版本：数据没变/门禁保持上一版时 SIG 不变，不会发布。
-               先对一下线上 version.txt 是否真的换了版本，再决定刷新还是如实告知。 */
-            fetchLiveVersion().then(function(v){
-              var curBuild = (document.querySelector('meta[name="wb-build"]') || {}).content || '';
-              if(v && curBuild && v !== curBuild){
-                toastCloud('云端任务完成，正在载入最新版本…', 5000);
-                /* 刷新必须保留当前筛选参数（?y=&m=&c=&o=&p=），否则点一次更新筛选就被清空 */
-                setTimeout(function(){
-                  var href = location.href.replace(/[?&]_r=\d+/g, '');
-                  href = href + (href.indexOf('?') >= 0 ? '&' : '?') + '_r=' + Date.now();
-                  location.replace(href);
-                }, 1200);
-                return;
-              }
-              toastCloud('已是最新：' + (msg ? esc(msg) : '云端结果与当前页面一致，无需刷新')
-                + '<br><span style="opacity:.75">已用 ' + fmtDur(Date.now() - pollStart) + '</span>', 16000);
-            });
+               注意：工作流步骤 16 推 gh-pages 后，GitHub Pages 还要再构建 ~40–60 秒才生效；
+               刚拿到 completed 就查 version.txt 往往还是旧版，直接说「已是最新」会让页面留在旧数据。
+               所以：若 last_update.json 的 data_ver 与当前页面不同（本次确实换了数据），
+               轮询 version.txt 最多约 2 分钟等它生效；相同则多查几次（约 20 秒）以防模板/缓存延迟。 */
+            var curBuild = (document.querySelector('meta[name="wb-build"]') || {}).content || '';
+            var pageDv = (window.__D__ && window.__D__.meta && window.__D__.meta.data_ver) || '';
+            var newDv = (st && st.data_ver) ? String(st.data_ver) : '';
+            var dataChanged = !!(newDv && pageDv && newDv !== pageDv);
+            var left = dataChanged ? 24 : 4;
+            var firstWait = true;
+            function doReload(){
+              /* 刷新必须保留当前筛选参数（?y=&m=&c=&o=&p=），否则点一次更新筛选就被清空 */
+              var href = location.href.replace(/[?&]_r=\d+/g, '');
+              href = href + (href.indexOf('?') >= 0 ? '&' : '?') + '_r=' + Date.now();
+              location.replace(href);
+            }
+            function waitLiveVersion(){
+              fetchLiveVersion().then(function(v){
+                if(v && curBuild && v !== curBuild){
+                  toastCloud('云端任务完成，正在载入最新版本…', 5000);
+                  setTimeout(doReload, 1200);
+                  return;
+                }
+                if(left-- > 0){
+                  if(dataChanged && firstWait){
+                    firstWait = false;
+                    toastCloud('云端已更新数据，正在等待页面生效（通常约 1 分钟）…'
+                      + (msg ? '<br><span style="opacity:.75">' + esc(msg) + '</span>' : ''), 12000);
+                  }
+                  setTimeout(waitLiveVersion, 5000);
+                  return;
+                }
+                if(dataChanged){
+                  toastCloud('云端已发布新数据（' + esc(msg || '') + '），但页面尚未生效；'
+                    + '请稍后手动刷新一次（Ctrl+F5 / 下拉刷新）。', 20000, true);
+                } else {
+                  toastCloud('已是最新：' + (msg ? esc(msg) : '云端结果与当前页面一致，无需刷新')
+                    + '<br><span style="opacity:.75">已用 ' + fmtDur(Date.now() - pollStart) + '</span>', 16000);
+                }
+              });
+            }
+            setTimeout(waitLiveVersion, 2500);
             return;
           }
           var why = msg ? esc(msg)
