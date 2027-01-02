@@ -805,7 +805,7 @@ COL_ALIAS = {
     "省": "prov", "省区": "prov", "所属省份": "prov", "地区": "prov", "区域省份": "prov",
     "责任人": "owner", "负责人员": "owner",
     "品名": "item", "产品名称": "item", "规格名称": "item",
-    "品类名称": "cat", "大类": "cat",
+    "品类名称": "cat", "分类": "cat", "分类名称": "cat", "类目": "cat", "大类": "cat",
     "销售金额": "sales", "金额": "sales",
     "数量": "vol", "销售数量": "vol",
     "仓库组": "wh", "仓组名称": "wh",
@@ -948,6 +948,10 @@ def load_source(src: dict) -> tuple[list[dict], dict]:
     if idx is None:
         raise RuntimeError(f"{src['file']} 未找到表头（需含 渠道/月份/销售额）")
     prov_fallback = False
+    if "cat" not in idx:
+        # 2027-01-02：源表把「品类」列改名为「分类」，别名表未认 → 2026 全部落「未分类」。
+        log(f"[{src.get('key', '?')}] ⚠ 未匹配「品类/分类」列，表头实际为："
+            + " | ".join(names[:18] or ["<空>"]) + "；品类将全部记为「未分类」")
     if "prov" not in idx:
         # 表头少了「省份」时把实际表头打出来，省得靠猜：是改名了还是整列被删
         log(f"[{src.get('key', '?')}] ⚠ 未匹配「省份」列，表头实际为："
