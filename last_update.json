@@ -1,0 +1,15 @@
+{
+ "at": "2027-01-02 11:47:19",
+ "run_id": "53243951570",
+ "event": "workflow_dispatch",
+ "state": "ok",
+ "verdict": "source_lag_confirmed",
+ "summary": "数据已更新至 2026-12-31（12月销售额 555.0 万元，源表合并明细 203,935 行；2027-01-01 源表尚未录入/刷新（滞后 1 天），后续自动重试补齐）",
+ "cutoff": "2027-01-01",
+ "max_date": "2026-12-31",
+ "doc_last_edit": "2027-01-02 09:05:38",
+ "artifact_time": "2027-01-02 10:16:47",
+ "data_ver": "3a8eaf5b0d",
+ "rows_raw": 203935,
+ "total_sales": 129218254.68
+}
